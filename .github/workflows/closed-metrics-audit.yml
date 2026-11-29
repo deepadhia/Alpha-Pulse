@@ -1,5 +1,11 @@
 name: Closed Metrics Audit
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/closed-metrics-audit.yml'
+      - 'scripts/closed_metrics_audit.py'
+      - 'core/closed_metrics.py'
   workflow_dispatch:
     inputs:
       apply:
