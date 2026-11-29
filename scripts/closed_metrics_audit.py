@@ -65,7 +65,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
     args = ap.parse_args()
-    from db import positions_col, trade_ledger_col, system_audits_col, SCANNER_VERSION
+    from db import positions_col, signals_col, trade_ledger_col, system_audits_col, SCANNER_VERSION
     from core.ledger import append, verify_chain
     if positions_col is None or trade_ledger_col is None:
         raise RuntimeError("MongoDB unavailable")
@@ -74,8 +74,14 @@ def main():
         raise RuntimeError(f"Ledger verification failed: {errors}")
     print("Ledger hash chain: intact")
     rows = list(positions_col.find({"status": {"$in": ["ACTIVE", "PAPER_ONLY"]}},
-                                   {"symbol": 1, "status": 1, "entry_source": 1, "_id": 0}))
+                                   {"symbol": 1, "status": 1, "entry_source": 1, "signal_id": 1, "_id": 0}))
     print(f"Open records: {rows}")
+    from core.forward_cohorts import missing_active_signals
+    signal_symbols = {r["symbol"] for r in signals_col.find({"status": "ACTIVE"}, {"symbol": 1})}
+    missing = missing_active_signals([r for r in rows if r["status"] == "ACTIVE"], signal_symbols, trade_ledger_col)
+    print(f"Active provenance issues: {sorted(missing)}")
+    if missing:
+        raise RuntimeError("active records require signal/ledger reconciliation")
     for row in system_audits_col.find({"audit_type": "RESTING_ORDERS_ALERT"},
                                       {"_id": 0, "date": 1, "timestamp": 1, "sent": 1, "withheld": 1, "exec_ok": 1, "exec_waiting": 1}).sort("timestamp", -1).limit(3):
         print(f"P audit: {row}")
