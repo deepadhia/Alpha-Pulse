@@ -178,6 +178,10 @@ def ledger_has_order(ledger_col, symbol: str, order_day: pd.Timestamp) -> bool:
 
 
 def record_run(audits_col, order_day: pd.Timestamp, **fields) -> None:
+    if fields.get("exec_ok") is True:
+        fields.setdefault("exec_waiting", [])
+        fields.setdefault("exec_error", None)
+        fields.setdefault("exec_refresh", {})
     doc = dict(audit_type=AUDIT_TYPE, date=str(order_day.date()), timestamp=datetime.now(timezone.utc), triggered_by=SOURCE, **fields)
     audits_col.update_one({"audit_id": f"resting_orders_{order_day.date()}"}, {"$set": doc}, upsert=True)
 

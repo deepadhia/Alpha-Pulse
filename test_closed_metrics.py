@@ -4,6 +4,18 @@ from core.closed_metrics import closed_metrics, snapshot_metrics
 
 
 class TestClosedMetrics(unittest.TestCase):
+    def test_stale_success_metadata_repair_is_read_only_by_default(self):
+        from scripts.closed_metrics_audit import repair_success_diagnostics
+        col, audit = MagicMock(), MagicMock(return_value={"seq": 1})
+        col.find.return_value = [dict(_id=1, audit_id="a1", timestamp="t1", date="2026-11-30", exec_waiting=["old wait"])]
+        col.update_one.return_value.matched_count = 1
+        repair_success_diagnostics(col, audit)
+        col.update_one.assert_not_called()
+        repair_success_diagnostics(col, audit, True)
+        self.assertEqual(col.update_one.call_args.args[0]["timestamp"], "t1")
+        self.assertEqual(col.update_one.call_args.args[1]["$set"]["exec_waiting"], [])
+        self.assertEqual(audit.call_count, 2)
+
     def test_shadow_quote_cannot_change_completed_trade_metrics(self):
         p = dict(status="CLOSED", pnl_pct=0.03, days_held=24)
         self.assertEqual(snapshot_metrics(p, 575, 3.58, 25, 20, -5), {"current_price": 575})

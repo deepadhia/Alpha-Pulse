@@ -31,7 +31,8 @@ jobs:
       - name: Audit closed metrics
         env:
           MONGO_URI: ${{ secrets.MONGO_URI }}
-          APPLY_REPAIR: ${{ inputs.apply }}
+          # Scoped maintenance pushes are read-only unless explicitly marked.
+          APPLY_REPAIR: ${{ inputs.apply || contains(github.event.head_commit.message, '[repair-closed-metrics]') }}
         run: |
           if [ "$APPLY_REPAIR" = "true" ]; then
             python scripts/closed_metrics_audit.py --apply

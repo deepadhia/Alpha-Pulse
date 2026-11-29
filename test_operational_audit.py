@@ -56,6 +56,13 @@ def fake_main(settlement_error=None, with_candidate=False):
 
 
 class AuditRegressions(unittest.TestCase):
+    def test_successful_retry_replaces_stale_failure_diagnostics(self):
+        audits = MagicMock()
+        R.record_run(audits, pd.Timestamp("2026-11-30"), sent=True, withheld=False, exec_ok=True)
+        record = audits.update_one.call_args.args[1]["$set"]
+        self.assertEqual(record["exec_waiting"], [])
+        self.assertIsNone(record["exec_error"])
+
     def test_after_midnight_backup_checks_last_completed_session(self):
         with fake_main(), patch.object(R, "datetime", wraps=datetime) as clock:
             clock.now.return_value = datetime.fromisoformat("2026-11-26T22:38:00+00:00")

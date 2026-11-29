@@ -40,6 +40,27 @@ def repair(positions, audit, apply=False):
     return changed
 
 
+def repair_success_diagnostics(audits, audit, apply=False):
+    # A successful retry previously left its failure's diagnostics behind.
+    # Clear only audit metadata that contradicts its explicit success flags.
+    for row in audits.find({"audit_type": "RESTING_ORDERS_ALERT", "exec_ok": True, "withheld": False}):
+        if not (row.get("exec_waiting") or row.get("exec_error")):
+            continue
+        before = {k: row.get(k) for k in ("exec_waiting", "exec_error", "exec_refresh")}
+        after = dict(exec_waiting=[], exec_error=None, exec_refresh={})
+        print(f"Stale success diagnostics: {row.get('date')}")
+        if apply:
+            payload = dict(kind="RESTING_AUDIT_METADATA_REPAIR", audit_id=row["audit_id"], before=before, after=after)
+            if audit(None, dict(payload, phase="INTENT")) is None:
+                raise RuntimeError("metadata repair intent not recorded")
+            result = audits.update_one({"_id": row["_id"], "timestamp": row["timestamp"],
+                                                   "exec_ok": True, "withheld": False}, {"$set": after})
+            if result.matched_count != 1:
+                raise RuntimeError("audit changed concurrently; metadata repair stopped")
+            if audit(None, dict(payload, phase="APPLIED")) is None:
+                raise RuntimeError("metadata completion note failed")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--apply", action="store_true")
@@ -62,6 +83,11 @@ def main():
     changed = repair(positions_col, audit, args.apply)
     print(f"{'Repaired' if args.apply else 'Would repair'}: {len(changed)} closed records")
     print(f"Remaining after apply: {len(repair(positions_col, audit))}" if args.apply else "Read-only audit complete")
+    repair_success_diagnostics(system_audits_col, audit, args.apply)
+    if verify_chain(trade_ledger_col.find({}).sort("seq", 1)):
+        raise RuntimeError("post-audit ledger verification failed")
+    print("Post-audit ledger hash chain: intact")
+
 
 
 if __name__ == "__main__":
