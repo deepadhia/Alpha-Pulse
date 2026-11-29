@@ -1184,47 +1184,15 @@ def fix_missing_market_regime(positions_col, signals_col) -> list:
 
 
 def fix_pnl_mismatch(positions_col) -> list:
-    """
-    Fix #3: Recompute pnl_pct for CLOSED positions where stored value disagrees
-    with (exit_price - entry_price) / entry_price * 100 by more than 1%.
-
-    Safe: only touches pnl_pct on CLOSED positions where the mathematical
-    recomputation is unambiguous. Does not modify any ACTIVE position.
-    The corrected value is logged before writing.
-    """
-    applied = []
-    closed_docs = list(positions_col.find(
-        {"status": "CLOSED"},
-        {"symbol": 1, "entry_price": 1, "exit_price": 1, "pnl_pct": 1, "_id": 0}
-    ))
-
-    for doc in closed_docs:
-        sym  = doc.get("symbol", "UNKNOWN")
-        ep   = _safe_float(doc.get("entry_price"))
-        xp   = _safe_float(doc.get("exit_price"))
-        pnl  = _safe_float(doc.get("pnl_pct"))
-
-        if None in (ep, xp, pnl) or ep <= 0 or xp <= 0:
-            continue
-
-        expected = round((xp - ep) / ep * 100, 4)
-        diff     = abs(expected - pnl)
-
-        if diff > 1.0:
-            try:
-                positions_col.update_one(
-                    {"symbol": sym, "status": "CLOSED"},
-                    {"$set": {"pnl_pct": expected}}
-                )
-                desc = (f"[FIX:PNL] {sym}: corrected pnl_pct "
-                        f"{pnl:+.2f}% → {expected:+.2f}% "
-                        f"(entry={ep}, exit={xp})")
-                applied.append(desc)
-                print(f"  {desc}")
-            except Exception as e:
-                print(f"  [FIX:PNL] ERROR updating {sym}: {e}")
-
-    return applied
+    """Repair closed and paper-closed arithmetic with guarded writes and ledger notes."""
+    from scripts.closed_metrics_audit import repair
+    from db import trade_ledger_col, SCANNER_VERSION
+    from core.ledger import append
+    if trade_ledger_col is None:
+        raise RuntimeError("closed metric repair requires the ledger")
+    audit = lambda sym, payload: append(trade_ledger_col, "NOTE", sym, payload,
+                                       "weekly_audit_report.py", code_version=SCANNER_VERSION)
+    return [f"[FIX:PNL] {sym}: reconciled closed metrics" for sym in repair(positions_col, audit, apply=True)]
 
 
 def fix_missing_signal_grade(signals_col, positions_col) -> list:

@@ -22,7 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 load_dotenv()
 
 try:
-    from db import signals_col, positions_col, logs_col
+    from db import signals_col, positions_col, logs_col, trade_ledger_col
 except ImportError:
     print("[Error] Could not import database connections from db.py")
     sys.exit(1)
@@ -74,14 +74,15 @@ def run_nightly_audit():
     # Signal active but no active position
     missing_pos = active_sig_symbols - active_pos_symbols
     # Position active but no active signal
-    missing_sig = active_pos_symbols - active_sig_symbols
+    from core.forward_cohorts import missing_active_signals
+    missing_sig = missing_active_signals(active_positions, active_sig_symbols, trade_ledger_col)
 
     if missing_pos:
         err = f"Signals are ACTIVE but missing matching ACTIVE positions: {sorted(missing_pos)}"
         print(f"  [ANOMALY] {err}")
         anomalies.append(err)
     if missing_sig:
-        err = f"Positions are ACTIVE but missing matching ACTIVE signals: {sorted(missing_sig)}"
+        err = f"ACTIVE positions missing scanner signal or accepted forward ledger entry: {sorted(missing_sig)}"
         print(f"  [ANOMALY] {err}")
         anomalies.append(err)
 

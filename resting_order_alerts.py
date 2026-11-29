@@ -30,6 +30,7 @@ from datetime import datetime, timedelta, timezone
 
 import pandas as pd
 from core.session_dates import session_date
+from core import s3_refresh
 
 PREFIX = "P RESTING ORDERS"
 AUDIT_TYPE = "RESTING_ORDERS_ALERT"
@@ -270,7 +271,18 @@ def main(argv=None):
         raise SystemExit("MongoDB is not connected")
     if not enable_exchange_holidays():
         print("WARNING: NSE holiday list unavailable, only weekends are skipped when picking the order day")
-    run_day = pd.Timestamp(a.today) if a.today else session_date(datetime.now(timezone.utc))
+    # A delayed cron may start after IST midnight, before the new session opens.
+    # Settle the last COMPLETED trading session, not the new calendar date.
+    if a.today:
+        run_day = session_date(a.today)
+    else:
+        run_day = s3_refresh.last_complete_date(datetime.now(timezone.utc))
+        for _ in range(60):
+            if default_is_trading_day(run_day.date()):
+                break
+            run_day -= pd.Timedelta(days=1)
+        else:
+            raise RuntimeError("no completed trading session found in calendar")
     if _closed(run_day) and not a.force:
         print(f"{run_day.date()} is a weekend or an exchange holiday: no session to report (use --force to run anyway)")
         return

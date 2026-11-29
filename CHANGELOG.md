@@ -4,6 +4,16 @@ All notable changes, quantitative safeguards, and alerting architecture updates 
 
 ---
 
+## [v3.8.11-patch] - 2026-11-29: completed-session midnight retries; frozen closed metrics
+
+* Live logs confirm the delayed 26 Nov cron started at 22:38 UTC (27 Nov 04:08 IST), tried settling 27 Nov before it opened and sent a false pause. Automatic runs now select the last completed trading session using the existing 15:45 cutoff and holiday calendar; successful preceding-evening orders hit the same idempotency key. Explicit --today remains available.
+* Shadow tracking overwrote closed trades' P&L/duration/peak metrics with post-exit quotes. Closed rows now retain those trade metrics; shadow tracking can still refresh current_price. Exit cards derive return/duration from recorded entry/exit prices/dates rather than later quote metrics. No exit-price or trading-rule change.
+* Nightly audit checks RESTING_AUTOFILL against its ENTRY_ACCEPTED ledger record rather than requiring a scanner signal. SFCTECH's confirmed 27 Nov paper fill is not a scanner lifecycle error; a missing ledger entry still fails the check.
+* Focused closed-metrics audit defaults to read-only, verifies the ledger chain and reports active books/P audit status. Apply mode and the weekly closed-metric repair cover CLOSED and PAPER_CLOSED, write intent/completion NOTE events containing before/after values, and compare old record fields before updating only pnl_pct/days_held. Invalid prices/dates are not guessed. No broker action or Telegram send.
+* Validation: 402 selected tests passed, including required core checks. Midnight session selection and inconsistent displayed returns were reproduced before fixes. Production read-only audit/repair results are recorded separately in the handoff after execution; no claim of complete DB reconciliation from green workflow status alone.
+
+---
+
 ## [v3.8.10-patch] - 2026-11-25: exit cards identify book and settlement status
 
 * Exit-decision alerts and recent exits share `core/exit_alerts.py`: stock name first, one field per line, no decorative borders. Escape dynamic reason/outcome text.

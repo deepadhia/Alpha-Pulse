@@ -4605,10 +4605,11 @@ def stop_loss_update_scan():
             new_max_runup = max(current_max_runup, pnl)
             new_max_drawdown = min(current_max_drawdown, pnl)
             
-            # Persist fresh metrics globally to the row (applies to both active and shadow-only positions)
-            df_positions.loc[idx, ["current_price", "pnl_pct", "days_held", "max_runup_pct", "max_drawdown_pct"]] = [
-                current_price, pnl, days_held, new_max_runup, new_max_drawdown
-            ]
+            # Closed rows may still have active shadows. Their post-exit quotes
+            # must not overwrite the completed trade's return or holding period.
+            from core.closed_metrics import snapshot_metrics
+            metric_update = snapshot_metrics(pos, current_price, pnl, days_held, new_max_runup, new_max_drawdown)
+            df_positions.loc[idx, list(metric_update)] = list(metric_update.values())
             
             # Check for exits - use current price for exit decisions.
             # The decision itself lives in core.exit_rules.evaluate_position: ONE definition shared

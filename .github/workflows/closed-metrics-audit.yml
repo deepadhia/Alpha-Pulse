@@ -1,0 +1,34 @@
+name: Closed Metrics Audit
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: 'Repair closed P&L/duration with ledger notes (no prices or trades changed)'
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: closed-metrics-audit
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+      - run: pip install -r requirements.txt
+      - name: Audit closed metrics
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          APPLY_REPAIR: ${{ inputs.apply }}
+        run: |
+          if [ "$APPLY_REPAIR" = "true" ]; then
+            python scripts/closed_metrics_audit.py --apply
+          else
+            python scripts/closed_metrics_audit.py
+          fi

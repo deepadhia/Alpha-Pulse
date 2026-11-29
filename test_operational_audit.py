@@ -56,6 +56,13 @@ def fake_main(settlement_error=None, with_candidate=False):
 
 
 class AuditRegressions(unittest.TestCase):
+    def test_after_midnight_backup_checks_last_completed_session(self):
+        with fake_main(), patch.object(R, "datetime", wraps=datetime) as clock:
+            clock.now.return_value = datetime.fromisoformat("2026-11-26T22:38:00+00:00")
+            with patch.object(R, "evening_execution", return_value={}) as settle:
+                R.main([])
+            self.assertEqual(settle.call_args.args[0], pd.Timestamp("2026-11-26"))
+
     def test_refresh_accepts_timezone_aware_cache(self):
         df = history()
         df["DATE"] = df["DATE"].dt.tz_localize("Asia/Kolkata")

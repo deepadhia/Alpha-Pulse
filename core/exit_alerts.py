@@ -3,7 +3,8 @@ from html import escape
 
 
 def format_exit_card(position, reason=None):
-    p = position
+    from core.closed_metrics import closed_metrics
+    p = dict(position, **closed_metrics(position))
     forward = p.get("entry_source") == "RESTING_AUTOFILL"
     paper = p.get("status") in ("PAPER_ONLY", "PAPER_CLOSED")
     book = "P RESTING PAPER FORWARD" if forward else "PAPER" if paper else "SCANNER (broker execution unverified)"

@@ -5,6 +5,20 @@ from core.trade_guard import to_date
 from core.versioning import NATIVE_FORWARD_CUTOFF, NATIVE_FORWARD_VERSIONS
 
 
+def missing_active_signals(positions, signal_symbols, ledger):
+    """Scanner rows need signals; automatic paper rows need accepted ledger entries."""
+    missing = set()
+    for p in positions:
+        if p.get("entry_source") == "RESTING_AUTOFILL":
+            accepted = ledger is not None and ledger.find_one({"event_type": "ENTRY_ACCEPTED", "symbol": p["symbol"],
+                                                                "payload.signal_id": p.get("signal_id")})
+            if not accepted:
+                missing.add(p["symbol"])
+        elif p["symbol"] not in signal_symbols:
+            missing.add(p["symbol"])
+    return missing
+
+
 def split_cohorts(docs, since=NATIVE_FORWARD_CUTOFF):
     cutoff = max(to_date(since), to_date(NATIVE_FORWARD_CUTOFF), to_date("2026-07-05"))
     groups = defaultdict(lambda: dict(closed=[], open=[], pending=[]))

@@ -47,6 +47,10 @@ class TestExitCards(unittest.TestCase):
         self.assertIn("A&lt;B", text)
         self.assertIn("X &amp; Y", text)
 
+    def test_closed_return_uses_exit_price_instead_of_later_quote_return(self):
+        text = self.card(entry_price=555.55, exit_price=555.70, pnl_pct=3.58, exit_settled=True)
+        self.assertIn("Paper P&L: +0.03%", text)
+
     def test_real_scanner_alert_and_portfolio_show_pending_forward_settlement(self):
         path = Path(__file__).with_name("streamlined_ipo_scanner.py")
         tree = ast.parse(path.read_text(encoding="utf-8-sig"))
