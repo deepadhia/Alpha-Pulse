@@ -123,8 +123,8 @@ class AuditRegressions(unittest.TestCase):
         with fake_main() as (db, send, append), \
              patch.object(R, "evening_execution", side_effect=[first, second]), patch("time.sleep"):
             R.main(["--today", "2026-11-12"])
-            self.assertIn("ABC: BUY 20 @ 102.10", send.call_args.args[0])
-            self.assertIn("XYZ: trigger not reached", send.call_args.args[0])
+            self.assertIn("<b>ABC</b>\nBUY 20 @ 102.10", send.call_args.args[0])
+            self.assertIn("<b>XYZ</b>\ntrigger not reached", send.call_args.args[0])
             self.assertNotIn("WAITING FOR DATA", send.call_args.args[0])
             send.assert_called_once()
 
@@ -163,7 +163,7 @@ class AuditRegressions(unittest.TestCase):
         utils.escape_html_text = lambda text: html.escape(str(text or ""))
         with patch.dict(sys.modules, {"db": db, "utils": utils}):
             report = scope["format_alphapulse_portfolio_report"]()
-        self.assertIn("LIVE BOOK (0 Active)", report, "automatic PAPER-forward fill mislabelled LIVE BOOK")
+        self.assertIn("SCANNER BOOK (0 Active)", report, "automatic PAPER-forward fill mislabelled LIVE BOOK")
         self.assertIn("P RESTING PAPER FORWARD (1 Active)", report)
 
 

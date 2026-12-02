@@ -41,21 +41,30 @@ REFRESH_RETRIES = 2             # extra refresh attempts when the data is still 
 REFRESH_RETRY_WAIT_S = 60
 
 
-def compute_with_retry(compute, lag_of, retries: int = REFRESH_RETRIES, wait_s: float = REFRESH_RETRY_WAIT_S, sleep=None, log=print):
+def compute_with_retry(compute, lag_of, retries: int = REFRESH_RETRIES, wait_s: float = REFRESH_RETRY_WAIT_S, sleep=None, log=print,
+                       budget_s=None, clock=None):
     """
     compute() -> result; lag_of(result) -> sessions behind.  Re-runs compute while the data is behind (lag of 1 or more), at most `retries` more times,
     and returns the last result.  A transient Upstox failure then does not decide the day's order list.
     """
     import time
     sleep = sleep or time.sleep
+    clock = clock or time.monotonic
+    started = clock()
     res = compute()
+    duration = clock() - started
     for attempt in range(1, retries + 1):
         lag = lag_of(res)
         if lag == 0:
             break
+        if budget_s is not None and clock() - started + wait_s + duration > budget_s:
+            log("[refresh retry budget exhausted; keeping the last result]")
+            break
         log(f"[data is {lag} session(s) behind: retry {attempt} of {retries} in {wait_s:.0f}s]")
         sleep(wait_s)
+        attempt_started = clock()
         res = compute()
+        duration = clock() - attempt_started
     return res
 
 
@@ -118,7 +127,7 @@ def build_message(entries: list, skipped: list, order_day: pd.Timestamp, data_as
             nearest = min(dists, key=lambda s: dists[s] if dists[s] is not None else 1e9)
             lines += ["", f"Orders within {NEAR_TRIGGER_PCT:.0f}% of trigger: {near} of {len(entries)}",
                       f"Nearest: {e(nearest)} ({dists[nearest]:+.1f}%)"]
-        lines += ["", "🛒 <b>PLACE BEFORE THE OPEN</b> (stop-limit BUY, validity DAY, re-place each session):"]
+        lines += ["", "<b>BUY ORDERS</b>"]
         for x in entries:
             d = dists.get(x.symbol)
             # one short line per fact and a blank line between orders: a Telegram phone screen reads this as separate cards, not one block
@@ -131,24 +140,18 @@ def build_message(entries: list, skipped: list, order_day: pd.Timestamp, data_as
                 f"Limit: ₹{x.limit:,.2f}",
                 f"Stop alert: ₹{x.stop_alert:,.2f}",
                 f"Capital at risk: {x.risk_pct_of_capital:.2f}%",
-                f"IPO age: {x.age} days",
-                f"R:R: {x.rr:.2f}",
             ]
             if d is not None:
                 lines.append(f"Trigger distance: {d:+.1f}% from last close")
-        lines += ["", "Expected activity: replay averaged about one new entry a week; this is not a forecast.",
-                  "Execution tracking: paper forward using quotes, minute bars and measured or modelled spreads.",
-                  "Broker corrections: use trade_ledger.py fill / sell only for a real fill or sale that differs.",
-                  "Fill check: within +0.5% of the trigger."]
+        lines += ["", "Order type: Stop-limit\nValidity: DAY\nRe-place unfilled orders next session.",
+                  "Paper execution tracking. Broker orders require manual placement."]
     else:
         lines += ["", "💤 <i>No eligible resting orders for the next session.</i>"]
     if skipped and not withheld:
-        lines += ["", "⏭️ <b>Skipped:</b> " + "; ".join(e(str(s)) for s in skipped[:6])]
+        lines += ["", f"Other candidates excluded: {len(skipped)}"]
     if lag == 1 and not withheld:
         lines += ["", f"ℹ️ <i>Data is as of {asof_s}, one session behind {expected.date()} (the shared cache lags by design; names near their listing high "
                       f"were refreshed). Trigger levels do not change, but eligibility ignores {expected.date()}'s bar for the other names.</i>"]
-    if refresh_note:
-        lines.append(f"ℹ️ <i>{e(refresh_note)}</i>")
     for w in (warnings or []):
         lines.append(f"  ! {e(str(w))}")
     return dict(text="\n".join(lines), n_orders=0 if withheld else len(entries), withheld=withheld,

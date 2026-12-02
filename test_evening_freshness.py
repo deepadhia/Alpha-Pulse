@@ -199,8 +199,8 @@ class TestOrderMessageDistance(unittest.TestCase):
         self.assertIn("+2.0% from last close", t)
         self.assertIn("+50.0% from last close", t)
         self.assertIn("1 of 2", t)                       # one of two within 5%
-        self.assertIn("re-place each session", t)
-        self.assertIn("about one new entry a week", t)
+        self.assertIn("Re-place unfilled orders next session", t)
+        self.assertNotIn("about one new entry a week", t)
 
     def test_without_closes_the_message_is_unchanged_in_content(self):
         m = self.build()
@@ -215,7 +215,7 @@ class TestOrderMessageDistance(unittest.TestCase):
         block = lines[i:j]
         self.assertEqual(lines[i - 1], "")                           # blank line before each order
         self.assertEqual(lines[j - 1], "")
-        for label in ("Action:", "Quantity:", "Trigger:", "Limit:", "Stop alert:", "Capital at risk:", "IPO age:", "R:R:", "Trigger distance:"):
+        for label in ("Action:", "Quantity:", "Trigger:", "Limit:", "Stop alert:", "Capital at risk:", "Trigger distance:"):
             self.assertEqual(sum(l.startswith(label) for l in block), 1, label)
         self.assertFalse(any("━" in line or " · " in line for line in lines))
         self.assertEqual(sum("Trigger" in l and "Limit" in l for l in block), 0)    # never trigger and limit on one line

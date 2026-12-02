@@ -4,6 +4,18 @@ All notable changes, quantitative safeguards, and alerting architecture updates 
 
 ---
 
+## [v3.8.12-patch] - 2026-12-02: concise alert cards, missing-date safety and honest monthly inventory
+
+* Owner asked for substantially more readable alerts. Preserve vertical cards and bold symbols; remove decorative borders, technical commands, unsupported fill-tolerance/frequency boilerplate, long per-stock execution caveats and routine refresh telemetry from P messages. Keep quantity, trigger, limit, stop, risk and trigger distance. Detailed refresh diagnostics remain in console output; paper/broker execution distinctions remain explicit.
+* Exit cards use short book/status labels. Full alerts retain prices and reason; the daily portfolio shows compact exits from its own session rather than repeating four older exits each day. Scanner records are labelled SCANNER BOOK, not verified LIVE. Fills and unfilled orders are split into stock cards; setup labels avoid LISTING_BREAKOUT enum text in stop updates. Rendered actual templates offline into HTML/Markdown and visually checked a layout image (synthetic fixtures; no messages sent).
+* Reproduced SMT's NaTType.normalize exception in the shared date helper. Missing exchange dates now raise ValueError, which closed-metric derivation already handles; valid prices can still be displayed while missing dates are not invented. Invalid candle dates continue to fail validation.
+* S3 now selects the last completed trading session (including early/delayed runs), deduplicates against that session and retries stale collection before any fills/orders/message writes. Retries stop when their estimated duration would exceed a 600-second refresh budget. Persistent staleness still withholds new orders; no eligibility, execution-price or exit rule changed.
+* Replaced the misleading monthly pooled scorecard with a version/source-isolated book inventory. Removed pooled win rates, historical "proof", the default "zero leaks" assertion, outdated upper-body-gate claims and hardcoded alpha directives. Current symbol-keyed positions cannot establish complete trade history or profitability. Missing-date/legacy rows are excluded explicitly; active/pending/closed counts stay separate.
+* S3 fill-day display no longer shows a peak below its current observed return (the pasted VEEGALAND card showed +2.3% P&L and +0.0% peak). This is a presentation lower bound only; the stored execution/exit model and S3 parameters are unchanged.
+* Validation: 410 selected tests passed; 70 focused checks (including three additional cases), 25 formatter/operational checks and 25 S3/readability checks (one additional case) passed after final refinements. 414 distinct cases across these runs. No .env access, production database writes, Telegram send or broker action during validation. GitHub CLI authentication is unavailable in this session, so the latest live logs/delivery were not independently verified. Milestone/rule versions and trading formulas remain unchanged.
+
+---
+
 ## [v3.8.11-patch] - 2026-11-29: completed-session midnight retries; frozen closed metrics
 
 * Live logs confirm the delayed 26 Nov cron started at 22:38 UTC (27 Nov 04:08 IST), tried settling 27 Nov before it opened and sent a false pause. Automatic runs now select the last completed trading session using the existing 15:45 cutoff and holiday calendar; successful preceding-evening orders hit the same idempotency key. Explicit --today remains available.

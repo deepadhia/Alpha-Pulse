@@ -147,18 +147,20 @@ def symbols_needed(deps: Deps, run_day) -> List[str]:
 def _section(lines: List[str], title: str, items: List[str]) -> None:
     if items:
         lines += ["", title]
-        lines += [f"  • {html.escape(str(x))}" for x in items]
+        from core.alert_layout import execution_card
+        for item in items:
+            lines += ["", execution_card(item)]
 
 
 def format_exec_lines(rep: dict, when: str) -> List[str]:
     """Telegram-HTML lines for a morning / evening execution report (empty list when nothing happened)."""
     lines: List[str] = []
-    _section(lines, f"🟢 <b>FORWARD FILLS RECORDED</b> ({when})", rep.get("filled", []))
-    _section(lines, "⏳ <b>ORDERS THAT DID NOT FILL</b>", rep.get("expired", []))
+    _section(lines, "<b>PAPER FILLS</b>", rep.get("filled", []))
+    _section(lines, "<b>NOT FILLED</b>", rep.get("expired", []))
     _section(lines, "🔴 <b>EXITS SOLD</b> (realised price replaces the decision close)", rep.get("sold", []))
     _section(lines, "🚧 <b>EXITS DEFERRED</b> (lower circuit / no bids)", rep.get("deferred", []))
     _section(lines, "🛑 <b>DAY-0 STOP</b> (fill-day close at or below the initial stop)", rep.get("day0_stops", []))
-    _section(lines, "⏱️ <b>LEFT FOR THE EVENING</b> (not decidable from the open quote)", rep.get("pending", []))
+    _section(lines, "<b>AWAITING SESSION CHECK</b>", rep.get("pending", []))
     _section(lines, "⚠️ <b>WAITING FOR DATA</b>", rep.get("waiting", []) + rep.get("exit_waiting", []))
     _section(lines, "ℹ️ <b>NOTES</b>", rep.get("notes", []))
     return lines

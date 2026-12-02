@@ -47,12 +47,13 @@ class TestMessage(unittest.TestCase):
         self.assertEqual((m["n_orders"], m["n_alerts"]), (1, 0))
         self.assertTrue(m["actionable"])
 
-    def test_stop_alert_is_called_out_with_the_command(self):
+    def test_stop_alert_preserves_action_without_technical_commands(self):
         m = self.build(rows=[pos_row("XYZ", alert=True, last_close=95.0, trailing=98.0), pos_row("OK1")])
         self.assertEqual(m["n_alerts"], 1)
         self.assertEqual(m["n_open"], 2)
         self.assertIn("STOP ALERT", m["text"])
-        self.assertIn("python s3_paper.py exit XYZ PRICE", m["text"])
+        self.assertIn("Paper action: exit at the next open", m["text"])
+        self.assertNotIn("python s3_paper.py", m["text"])
         self.assertIn("OPEN POSITIONS", m["text"])
 
     def test_quiet_day_is_not_actionable(self):

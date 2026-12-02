@@ -85,6 +85,7 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
     `entries` as core.order_sheet.RestingEntry.  Text is plain with minimal HTML (Telegram HTML mode), all dynamic text escaped.
     """
     e = html.escape
+    from core.alert_layout import execution_card
     alerts = [r for r in rows if not r.get("error") and r.get("status") == "OPEN" and r.get("alert")]
     exited = [r for r in rows if not r.get("error") and r.get("status") == "EXITED"]
     errors = [r for r in rows if r.get("error") and not r.get("pending")]
@@ -106,12 +107,12 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
     if settled.get("filled"):
         lines += ["", "🟢 <b>PAPER FILLS RECORDED</b> (auto: the resting order would have filled):"]
         for x in settled["filled"]:
-            lines += ["", f"• {e(x)}"]
+            lines += ["", execution_card(x)]
 
     if settled.get("expired"):
         lines += ["", "⏳ <b>ORDERS THAT DID NOT FILL</b> (expired at market close):"]
         for x in settled["expired"]:
-            lines += ["", f"• {e(x)}"]
+            lines += ["", execution_card(x)]
 
     if alerts:
         lines += ["", "🛑 <b>STOP ALERT: mark the exit at the next open</b>"]
@@ -124,7 +125,6 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
                 f"Stop alert: ₹{r['trailing']:,.2f}",
                 f"P&L: {pnl_str}",
                 "Paper action: exit at the next open",
-                f"Record: <code>python s3_paper.py exit {e(r['symbol'])} PRICE</code>",
             ]
 
     if exited:
@@ -141,11 +141,13 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
             ]
 
     if open_rows:
-        lines += ["", "📈 <b>OPEN POSITIONS (alert level = trailing stop)</b>"]
+        lines += ["", "<b>OPEN POSITIONS</b>"]
         for r in open_rows:
             pnl_color = "🟢" if r.get('pnl_pct', 0) >= 0 else "🔴"
             pnl_str = f"{r.get('pnl_pct', 0):+.1f}%"
-            peak_str = f"{r.get('max_runup', 0):+.1f}%"
+            # A fresh paper fill may not yet have a follow-up-session peak.
+            # Its displayed peak cannot be below the current observed mark.
+            peak_str = f"{max(0.0, float(r.get('max_runup') or 0), float(r.get('pnl_pct') or 0)):+.1f}%"
             days = r.get('days_held')
             lines += [
                 "",
@@ -171,7 +173,7 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
         entries = []
         lines += ["", "🚫 <b>ORDERS WITHHELD</b>: the candle data is behind the last completed session. Nothing was stored; the next run retries."]
     elif entries:
-        lines += ["", "🎯 <b>RESTING BUY ORDERS</b> (stop-limit, DAY)"]
+        lines += ["", "<b>BUY ORDERS · STOP-LIMIT</b>"]
         for x in entries:
             lines += [
                 "",
@@ -224,10 +226,17 @@ def main(argv=None):
 
     if not enable_exchange_holidays():
         print("WARNING: NSE holiday list unavailable, only weekends are skipped when picking the order day")
-    run_day = pd.Timestamp(a.today) if a.today else pd.Timestamp(datetime.now().date())
+    now_ist = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30))).replace(tzinfo=None)
+    run_day = pd.Timestamp(a.today) if a.today else s3_refresh.last_complete_date(now_ist)
+    if not a.today:
+        for _ in range(60):
+            if not _closed(run_day):
+                break
+            run_day -= pd.Timedelta(days=1)
+        else:
+            raise RuntimeError("no completed trading session found in calendar")
     order_day = next_session(run_day)
     cfg = SheetConfig(capital=a.capital)
-    now_ist = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=5, minutes=30))).replace(tzinfo=None)
     max_date = s3_refresh.last_complete_date(now_ist, run_day)
 
     def refresh(candles, listing_syms, held):
@@ -243,7 +252,15 @@ def main(argv=None):
         print(f"S3 alert for {run_day.date()} was already sent with fresh data; nothing to do (use --force to run again)")
         return
 
-    res = osh.s3_collect(order_day, cfg, refresh=refresh)
+    from resting_order_alerts import compute_with_retry
+    def collect():
+        result = osh.s3_collect(order_day, cfg, refresh=refresh)
+        if result is None:
+            raise SystemExit("MongoDB is not connected")
+        return result
+    res = compute_with_retry(collect, lambda r: 2 if build_message(r["rows"], r["entries"], order_day,
+                             r["data_asof"], r["warnings"])["stale"] else 0,
+                             retries=0 if a.dry_run else 2, budget_s=600)
     if res is None:
         raise SystemExit("MongoDB is not connected")
     rf = res.get("refresh") or {}

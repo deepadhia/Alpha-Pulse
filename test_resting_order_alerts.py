@@ -79,7 +79,7 @@ class TestMessage(unittest.TestCase):
         m = R.build_message([entry("A<B>")], ["X & Y"], self.day, self.exp, self.exp, 0, ["w<1>"], 0, 100000)
         self.assertNotIn("A<B>", m["text"])
         self.assertIn("A&lt;B&gt;", m["text"])
-        self.assertIn("X &amp; Y", m["text"])
+        self.assertIn("Other candidates excluded: 1", m["text"])
 
 
 class TestIdempotency(unittest.TestCase):

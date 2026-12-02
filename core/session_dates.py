@@ -8,6 +8,8 @@ import pandas as pd
 
 def ist_naive(value) -> pd.Timestamp:
     ts = pd.Timestamp(value)
+    if pd.isna(ts):
+        raise ValueError("missing exchange date")
     return ts.tz_convert("Asia/Kolkata").tz_localize(None) if ts.tzinfo else ts
 
 

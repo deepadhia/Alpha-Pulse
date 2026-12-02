@@ -285,7 +285,7 @@ class TestReport(unittest.TestCase):
                    day0_stops=["F: stop"], pending=["G: later"], waiting=["H: data"], exit_waiting=[], notes=["n"], day="2026-11-12", quotes=3)
         text = "\n".join(format_exec_lines(rep, "t"))
         self.assertIn("A&lt;B&gt;", text)
-        for tag in ("FORWARD FILLS", "DID NOT FILL", "EXITS SOLD", "EXITS DEFERRED", "DAY-0 STOP", "LEFT FOR THE EVENING", "WAITING FOR DATA", "NOTES"):
+        for tag in ("PAPER FILLS", "NOT FILLED", "EXITS SOLD", "EXITS DEFERRED", "DAY-0 STOP", "AWAITING SESSION CHECK", "WAITING FOR DATA", "NOTES"):
             self.assertIn(tag, text)
         self.assertEqual(format_exec_lines(dict(), "t"), [])
         self.assertIn("Nothing to execute", format_morning_message(dict(day="2026-11-12", quotes=0), NOW))

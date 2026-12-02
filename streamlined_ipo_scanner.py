@@ -1096,7 +1096,7 @@ def format_exit_alert(symbol, exit_reason, exit_price, pnl_pct, days_held, entry
                   outcome_type=outcome_type, max_runup_pct=peak_runup)
     if is_paper:
         record["status"] = "PAPER_CLOSED"
-    return ("<b>AlphaPulse | EXIT DECISION</b>\n\n" + format_exit_card(record, clean_reason)
+    return ("<b>AlphaPulse | Exit decision</b>\n\n" + format_exit_card(record, clean_reason)
             + f"\n\nAlphaPulse v{SCANNER_VERSION}\n{_now_ist().strftime('%d %b %Y, %H:%M IST')}")
 
 
@@ -4088,35 +4088,33 @@ def format_alphapulse_portfolio_report():
     avg_paper_color = '🟢' if avg_paper_pnl >= 0 else '🔴'
 
     # 3. Recent Exits
+    from core.session_dates import session_date
     def get_exit_sort_key(p):
-        ex_d = p.get('exit_date')
-        if isinstance(ex_d, datetime):
-            return ex_d
-        if isinstance(ex_d, str):
-            try: return datetime.fromisoformat(ex_d)
-            except: pass
-        return datetime.min
+        try:
+            return session_date(p.get("exit_date"))
+        except (TypeError, ValueError):
+            return pd.Timestamp.min
 
     closed_positions = [p for p in positions if p.get('status') in ['CLOSED', 'PAPER_CLOSED'] and p.get('exit_reason')]
     closed_positions.sort(key=get_exit_sort_key, reverse=True)
-    recent_exits = closed_positions[:4]
+    recent_exits = [p for p in closed_positions if get_exit_sort_key(p) == session_date(now_ist)][:4]
 
     from core.exit_alerts import format_exit_card
-    exit_lines = [format_exit_card(p, clean_exit_reason(p.get('exit_reason'))) for p in recent_exits]
+    exit_lines = [format_exit_card(p, clean_exit_reason(p.get('exit_reason')), compact=True) for p in recent_exits]
 
-    report = f"""<b>DAILY PORTFOLIO &amp; RISK REPORT</b>
+    report = f"""<b>AlphaPulse | Daily portfolio</b>
 
 Date: {now_ist.strftime('%d %b %Y')}
 Time: {now_ist.strftime('%H:%M IST')}
-Cohort: clean forward records
+Basis: scanner signals and paper records
 
 """
 
     if active_live:
-        report += f"<b>LIVE BOOK ({len(active_live)} Active)</b>\nAverage P&L: {avg_live_pnl:+.1f}%\n\n"
+        report += f"<b>SCANNER BOOK ({len(active_live)} Active)</b>\nAverage P&L: {avg_live_pnl:+.1f}%\n\n"
         report += '\n\n'.join(live_lines) + "\n\n"
     else:
-        report += "<b>LIVE BOOK (0 Active)</b>\nNo active live positions.\n\n"
+        report += "<b>SCANNER BOOK (0 Active)</b>\nNo active scanner positions.\n\n"
 
     if active_paper:
         report += f"<b>PAPER BOOK ({len(active_paper)} Active)</b>\nAverage P&L: {avg_paper_pnl:+.1f}%\n\n"
@@ -4126,7 +4124,7 @@ Cohort: clean forward records
 
     if active_forward:
         report += f"<b>P RESTING PAPER FORWARD ({len(active_forward)} Active)</b>\n"
-        report += "<i>Automatic modelled execution; broker fills unverified. Separate from scanner and shelf records.</i>\n\n"
+        report += "<i>Paper execution · No broker orders placed.</i>\n\n"
         fwd_lines = []
         for p in active_forward:
             sym = escape_html_text(p.get('symbol'))
@@ -4153,12 +4151,12 @@ Cohort: clean forward records
         report += '\n\n'.join(fwd_lines) + "\n\n"
 
     if exit_lines:
-        report += f"🚪 <b>RECENT EXITS</b>\n\n" + '\n\n'.join(exit_lines) + "\n\n"
+        report += f"🚪 <b>TODAY'S EXITS</b>\n\n" + '\n\n'.join(exit_lines) + "\n\n"
 
     if any(p.get('_backfilled') for p in active_live + active_paper):
         report += "📦 <i>= backfilled legacy row (not live evidence; excluded from the clean cohort)</i>\n\n"
 
-    report += "<i>AlphaPulse EOD Snapshot</i>"
+    report += "<i>Scanner executions require broker confirmation. Paper results are simulated.</i>"
     return report
 
 def format_consolidated_sl_updates(sl_updates, logic_version=None):
@@ -4200,7 +4198,7 @@ def format_consolidated_sl_updates(sl_updates, logic_version=None):
         lines.append(
             f"<b>{sym}</b>\n"
             f"Book: {book}\n"
-            f"Grade: {grade}\n"
+            f"{'Setup: Listing breakout' if grade == 'LISTING_BREAKOUT' else 'Grade: ' + grade}\n"
             f"Held: {days} day{'s' if days != 1 else ''}\n"
             f"CMP: ₹{curr:,.2f}\n"
             f"P&L: {pnl_sign}{pnl:.1f}%\n"
@@ -5017,16 +5015,10 @@ def stop_loss_update_scan():
             clean_sym = escape_html_text(sym)
             clean_err = escape_html_text(str(e))
             last_px = pos.get('current_price', pos.get('entry_price', 0))
-            error_msg = f"""❌ <b>AlphaPulse | UPDATE EXCEPTION</b>
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-📊 <b>{clean_sym}</b>  •  Held: <b>{days_held}d</b>
-⚠️ <code>{clean_err[:160]}</code>
-
-• <b>Last Price:</b> ₹{last_px:,.2f}  •  <b>Entry:</b> {pos.get('entry_date')}
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-⚡ <i>AlphaPulse v{SCANNER_VERSION} • {_now_ist().strftime('%d %b %Y, %H:%M IST')}</i>"""
+            logger.exception("Position update failed for %s", sym)
+            error_msg = (f"<b>AlphaPulse | Update needs review</b>\n\n<b>{clean_sym}</b>\n"
+                         f"Status: Update incomplete\nAction: Review the execution log\n"
+                         f"Time: {_now_ist().strftime('%d %b %Y, %H:%M IST')}")
             send_telegram(error_msg)
             continue
     
