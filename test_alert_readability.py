@@ -65,10 +65,10 @@ class TestS3SessionRetries(unittest.TestCase):
         compute.assert_called_once()
         sleep.assert_not_called()
 
-    def run_main(self, now, already_sent, results):
+    def run_main(self, now, already_sent, results, send_ok=True):
         import s3_paper_alerts as S
         from core import s3_store
-        collect, send = MagicMock(side_effect=results), MagicMock(return_value=True)
+        collect, send = MagicMock(side_effect=results), MagicMock(return_value=send_ok)
         database = SimpleNamespace(s3_paper_orders_col=MagicMock(), s3_paper_positions_col=MagicMock(),
                                    s3_paper_runs_col=MagicMock(), get_instrument_key_mapping=lambda: {})
         with patch.dict(sys.modules, {"db": database, "order_sheet": SimpleNamespace(s3_collect=collect),
@@ -80,8 +80,15 @@ class TestS3SessionRetries(unittest.TestCase):
              patch.object(s3_store, "run_already_sent", return_value=already_sent) as sent, \
              patch.object(s3_store, "ensure_indexes"), patch.object(s3_store, "record_run") as record, patch("time.sleep"):
             clock.now.return_value = pd.Timestamp(now).to_pydatetime()
+            self.last_record = record
             S.main(["--no-autofill"])
             return collect, send, sent, record
+
+    def test_rejected_s3_delivery_fails_the_run(self):
+        res = dict(rows=[], entries=[], candles={}, warnings=[], refresh={}, data_asof=pd.Timestamp("2026-12-01"))
+        with self.assertRaisesRegex(RuntimeError, "delivery"):
+            self.run_main("2026-12-01T13:15:00+00:00", False, [res], send_ok=False)
+        self.assertFalse(self.last_record.call_args.kwargs["sent"])
 
     def test_early_backup_uses_prior_completed_session_and_deduplicates(self):
         collect, send, sent, record = self.run_main("2026-12-01T04:00:00+00:00", True, [])

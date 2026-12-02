@@ -14,12 +14,23 @@ def run_monthly_audit(send_alert=True):
     now = datetime.now(timezone(timedelta(hours=5, minutes=30)))
     report = build_review(list(positions_col.find({})), now)
     print(report["text"])
-    if send_alert and not send_telegram_msg(report["text"], disable_notification=True):
-        raise RuntimeError("Monthly review delivery failed")
     report["timestamp"] = now.isoformat()
+    report["delivery"] = "pending" if send_alert else "not_requested"
     output = Path(__file__).parent / "audit_reports"
     output.mkdir(exist_ok=True)
-    (output / f"monthly_audit_{now:%Y_%m}.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    report_path = output / f"monthly_audit_{now:%Y_%m}.json"
+    report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    if send_alert:
+        try:
+            if not send_telegram_msg(report["text"], disable_notification=True):
+                raise RuntimeError("Monthly review delivery failed")
+        except Exception:
+            report["delivery"] = "failed"
+            raise
+        else:
+            report["delivery"] = "sent"
+        finally:
+            report_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
     return report
 
 

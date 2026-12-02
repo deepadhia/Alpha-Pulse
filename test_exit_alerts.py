@@ -12,6 +12,16 @@ from core.exit_alerts import format_exit_card
 
 
 class TestExitCards(unittest.TestCase):
+    def test_missing_settlement_flag_is_not_a_settled_exit(self):
+        text = self.card(exit_settled=float("nan"))
+        self.assertIn("Pending next-open settlement", text)
+
+    def test_invalid_optional_numbers_are_unavailable_instead_of_crashing(self):
+        text = self.card(entry_price="unknown", exit_price=float("nan"), pnl_pct=float("inf"))
+        self.assertIn("Entry price: Unavailable", text)
+        self.assertIn("Exit price: Unavailable", text)
+        self.assertNotIn("nan", text.lower())
+        self.assertNotIn("inf%", text.lower())
     def card(self, **changes):
         p = dict(symbol="RENTOMOJO", entry_source="RESTING_AUTOFILL", status="CLOSED",
                  days_held=23, entry_price=555, exit_price=550.56, pnl_pct=-0.8, exit_reason="Stop Loss Hit")

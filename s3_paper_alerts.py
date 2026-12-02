@@ -291,6 +291,8 @@ def main(argv=None):
     s3_store.record_run(s3_paper_runs_col, run_day, order_day=order_day.to_pydatetime(), data_asof=(res["data_asof"].to_pydatetime() if res["data_asof"] is not None else None),
                         n_open=msg["n_open"], n_alerts=msg["n_alerts"], n_orders=msg["n_orders"], stale=msg["stale"], sent=bool(sent), capital=a.capital,
                         n_refreshed=rf.get("updated", 0), n_refresh_failed=len(rf.get("failed", {})))
+    if not sent:
+        raise RuntimeError("S3 Telegram delivery failed; alert remains eligible for retry")
 
 
 if __name__ == "__main__":

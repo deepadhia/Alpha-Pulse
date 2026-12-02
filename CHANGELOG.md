@@ -4,6 +4,15 @@ All notable changes, quantitative safeguards, and alerting architecture updates 
 
 ---
 
+## [v3.8.13-patch] - 2026-12-02: delivery failure visibility and defensive exit cards
+
+* Reproduced four failures before fixing them. S3 previously returned normally when Telegram returned False; it now records sent=False and raises, so the workflow is visibly failed and remains eligible for retry. Existing order persistence and fill rules are unchanged.
+* Exit-card settlement requires an explicit True flag. Missing/NaN flags no longer falsely show settled paper execution. Missing, invalid or non-finite price/return fields render Unavailable instead of crashing or displaying nan/inf; negative holding periods are not presented as valid durations.
+* Monthly review JSON is saved before attempting delivery. Delivery outcome (sent/failed/not_requested) is persisted even when Telegram rejects the report or raises; --no-telegram makes no send attempt.
+* Validation: 419 selected tests passed, including required core suite and the four originally failing regressions. No .env, production database write, Telegram send or broker action used in verification. Trading rules, prices, sizing and milestone/cohort versions remain unchanged. Next actual delivery has not been independently checked.
+
+---
+
 ## [v3.8.12-patch] - 2026-12-02: concise alert cards, missing-date safety and honest monthly inventory
 
 * Owner asked for substantially more readable alerts. Preserve vertical cards and bold symbols; remove decorative borders, technical commands, unsupported fill-tolerance/frequency boilerplate, long per-stock execution caveats and routine refresh telemetry from P messages. Keep quantity, trigger, limit, stop, risk and trigger distance. Detailed refresh diagnostics remain in console output; paper/broker execution distinctions remain explicit.
