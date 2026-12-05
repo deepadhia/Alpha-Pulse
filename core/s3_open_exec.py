@@ -9,41 +9,29 @@ Run inside resting_morning_exec.py (09:15 IST, the same job and the same real qu
            the crossing minute from the 1-minute bars with THIS morning's measured spread (every quote taken here is audited).
   * SALES  An S3 holding whose close-based stop fired on the previous session (the evening job marked it `exit_pending`) is sold against the real bid
            side (walked down the visible levels).  Lower circuit with no bids defers the sale to the next session.
-  * Quotes are refused when their timestamp is missing or from another day (Learning-Lab fail-closed rule): such an order or sale is left for the
-    evening job, which then uses the session's daily / minute data and the modelled spread, and says so.
+  * A quote is used only when it is today's live book (snapshot today at or after 09:15, a trade today; core.resting_exec.stale_reason): otherwise the
+    order or sale is left for the evening job, which then uses the session's daily / minute data and the modelled spread, and says so.
 Nothing here places a broker order.  Pure decisions are separate from the MongoDB / Upstox glue (`run_live`) so they are unit-tested without either.
 """
 
 from datetime import date, datetime, timedelta, timezone
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
 import pandas as pd
 
 from core import resting_exec as X
 from core import s3_store
-from core.realistic_friction import tick_down
 
 IST = timezone(timedelta(hours=5, minutes=30))
-OPEN_FILL_MODEL = "quote_book_open"         # walked the real visible book at the open
-OPEN_SALE_MODEL = "quote_book_open"
+OPEN_FILL_MODEL = "quote_ask_open"          # policy P's model names: the real visible book at the open
+OPEN_SALE_MODEL = "quote_bid_open"
 
 
 # ------------------------------------------------------------------------------------------------ pure helpers
-def quote_time(ts) -> Optional[pd.Timestamp]:
-    """Naive IST time of an Upstox timestamp (ISO string or epoch s / ms, also as a digit string; naive strings are IST), else None."""
-    if ts is None or ts == "":
-        return None
-    try:
-        if isinstance(ts, (int, float)) or (isinstance(ts, str) and ts.strip().replace(".", "", 1).isdigit()):
-            v = float(ts)
-            t = pd.to_datetime(v, unit="ms" if v > 1e11 else "s", utc=True)
-        else:
-            t = pd.Timestamp(ts)
-            if t.tzinfo is None:
-                return t
-        return t.tz_convert("Asia/Kolkata").tz_localize(None)
-    except (TypeError, ValueError):
-        return None
+# The session check and the book walk are policy P's (core/resting_exec.py, RESTING_VERSION 1.2.0): one implementation for both books.
+quote_time = X.quote_time
+stale_reason = X.stale_reason
+walk_book = X.walk_book
 
 
 def quote_day(ts) -> Optional[date]:
@@ -51,91 +39,18 @@ def quote_day(ts) -> Optional[date]:
     return None if t is None else t.date()
 
 
-SESSION_OPEN = pd.Timedelta(hours=9, minutes=15)
-
-
-def stale_reason(quote: Optional[dict], day: date) -> Optional[str]:
-    """
-    None when the book is today's live book, else why not (fail closed).  Two checks: the snapshot was taken today, and the stock has TRADED in today's
-    session since 09:15 (`last_trade_ts`).  The snapshot time alone proves nothing: Upstox stamps a Saturday quote with Saturday's time while the book
-    is Friday's closing book (checked 2026-12-05); a pre-open or holiday book is caught the same way.  No trade yet = left for the evening job.
-    """
-    if not quote:
-        return "no quote"
-    if quote_day(quote.get("ts")) != day:
-        return f"quote not taken today (timestamp {quote.get('ts')!r})"
-    lt = quote_time(quote.get("last_trade_ts"))
-    if lt is None:
-        return "quote has no last-trade time: cannot prove it is today's book"
-    if lt.date() != day or lt - pd.Timestamp(day) < SESSION_OPEN:
-        return f"no trade in today's session yet (last trade {lt})"
-    return None
-
-
 def quote_is_fresh(quote: Optional[dict], day: date) -> bool:
     return stale_reason(quote, day) is None
 
 
-def walk_book(levels: List[Tuple[float, float]], qty: float, limit: Optional[float] = None, side: str = "BUY") -> dict:
-    """
-    Price `qty` shares against the visible levels (best first).  BUY stops at `limit`.  Returns dict(price (average), shown (shares visible within the
-    limit), shortfall (bool)).  When the visible book holds fewer shares than the order, the rest is priced at the worst price the order could get:
-    the limit for a buy, one tick below the last visible bid for a sale (a cautious bound, flagged as `shortfall`).  price None when nothing is usable.
-    """
-    qty = float(qty)
-    usable = [(float(p), float(q)) for p, q in levels if p > 0 and q > 0 and (limit is None or side != "BUY" or p <= limit)]
-    if qty <= 0 or not usable:
-        return dict(price=None, shown=0.0, shortfall=qty > 0)
-    left, cost = qty, 0.0
-    for p, q in usable:
-        take = min(left, q)
-        cost += take * p
-        left -= take
-        if left <= 0:
-            break
-    shown = sum(q for _, q in usable)
-    if left > 0:
-        if side == "BUY":
-            worst = float(limit) if limit is not None else usable[-1][0]
-        else:
-            worst = max(tick_down(usable[-1][0] - 0.05), 0.05)
-        cost += left * worst
-    return dict(price=round(cost / qty, 2), shown=shown, shortfall=left > 0)
-
-
 def decide_buy(order: dict, quote: Optional[dict], now_ist: datetime) -> dict:
-    """policy P's open-time rule (core.resting_exec.decide_entry_at_open) plus the freshness check and the walk of the visible sell side."""
-    day = now_ist.astimezone(IST).date()
-    why = stale_reason(quote, day) if quote else None
-    if why:
-        return dict(action="WAIT", price=None, reason=f"{why}: left for the evening job", model=None, half_spread_bps=None)
-    d = X.decide_entry_at_open(order, quote, now_ist)
-    if d["action"] != "FILL":
-        return d
-    qty = float(order.get("quantity") or 1)
-    w = walk_book(quote.get("asks") or [(quote["ask"], quote.get("ask_qty") or qty)], qty, float(order["limit"]), "BUY")
-    if w["price"] is None:
-        return dict(d, action="EXPIRE", price=None, reason="no sellers within the limit")
-    reason = d["reason"] + (f"; {int(qty)} shares walked the book (avg {w['price']:.2f})" if w["price"] != d["price"] else "")
-    if w["shortfall"]:
-        reason += f"; only {int(w['shown'])} shares visible within the limit, rest priced at the limit"
-    return dict(d, price=w["price"], reason=reason, model=OPEN_FILL_MODEL, best_ask=d["price"], ask_qty=quote.get("ask_qty"), depth_shortfall=w["shortfall"])
+    """policy P's open-time buy rule: today's book only, best ask walked up to the limit."""
+    return X.decide_entry_at_open(order, quote, now_ist)
 
 
 def decide_sale(qty: float, quote: Optional[dict], now_ist: datetime) -> dict:
-    """policy P's open-time sale rule (best bid; lower circuit defers) plus the freshness check and the walk of the visible buy side."""
-    day = now_ist.astimezone(IST).date()
-    why = stale_reason(quote, day) if quote else None
-    if why:
-        return dict(action="WAIT", price=None, reason=f"{why}: left for the evening job", model=None, half_spread_bps=None)
-    d = X.decide_exit_at_open(quote, now_ist)
-    if d["action"] != "SELL":
-        return d
-    w = walk_book(quote.get("bids") or [(quote["bid"], quote.get("bid_qty") or qty)], qty, None, "SELL")
-    reason = "sold at the best bid after the open" + (f"; {int(qty)} shares walked the book (avg {w['price']:.2f})" if w["price"] != d["price"] else "")
-    if w["shortfall"]:
-        reason += f"; only {int(w['shown'])} shares visible, rest priced one tick under the last bid"
-    return dict(d, price=w["price"], reason=reason, model=OPEN_SALE_MODEL, best_bid=d["price"], bid_qty=quote.get("bid_qty"), depth_shortfall=w["shortfall"])
+    """policy P's open-time sale rule: today's book only, bids walked; lower circuit defers."""
+    return X.decide_exit_at_open(quote, now_ist, qty)
 
 
 def _day(x) -> Optional[date]:

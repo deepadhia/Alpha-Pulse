@@ -125,8 +125,29 @@ jobs:
           echo "Running weekly audit without fixes..."
           python weekly_audit_report.py --save-only
 
+      # The weekly review: each strategy's week and results so far, from the same snapshot as the evening report (period_review.py).
+      # It runs even when the data audit failed, so a broken audit never silences the review; the audit itself only messages failed checks.
+      - name: Build snapshot (read-only)
+        if: ${{ !cancelled() }}
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
+        run: python dashboard_export.py
+
+      - name: Send weekly review
+        if: ${{ !cancelled() }}
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+          PYTHONIOENCODING: utf-8
+        run: python period_review.py --kind weekly --snapshot dashboard/data.json
+
       - name: Workflow Complete
         run: |
           echo "Weekly audit workflow completed."
-          echo "Results saved to MongoDB system_audits collection."
-          echo "Telegram alert sent to configured chat."
+          echo "Audit saved to MongoDB system_audits; failed checks (if any) and the weekly review sent to Telegram."

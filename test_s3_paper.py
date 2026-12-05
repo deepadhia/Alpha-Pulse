@@ -324,6 +324,8 @@ class TestStore(unittest.TestCase):
 # The paper rules of version 1.0.0.  If this assertion fails you changed a paper rule: bump S3_PAPER_VERSION in core/setup3.py, add a CHANGELOG.md
 # entry, and register the new fingerprint here (keep the old one so the history stays readable).
 S3_RULES_FINGERPRINT_V1 = "73c19964dde3"
+# 1.1.0 (2026-12-05) changed the EXECUTION only (real open-time book, measured spread, automatic sales): the rules and their fingerprint are unchanged.
+S3_RULES_FINGERPRINT_V1_1 = S3_RULES_FINGERPRINT_V1
 
 
 class TestVersioning(unittest.TestCase):
@@ -334,8 +336,8 @@ class TestVersioning(unittest.TestCase):
             return fh.read()
 
     def test_rules_fingerprint_is_registered_for_the_current_version(self):
-        self.assertEqual(S3_PAPER_VERSION, "1.0.0")
-        self.assertEqual(paper_rules_fingerprint(), S3_RULES_FINGERPRINT_V1)
+        self.assertEqual(S3_PAPER_VERSION, "1.1.0")
+        self.assertEqual(paper_rules_fingerprint(), S3_RULES_FINGERPRINT_V1_1)
         self.assertIn(S3_PAPER_VERSION, S3_PAPER_COHORT)
 
     def test_documents_carry_the_version(self):

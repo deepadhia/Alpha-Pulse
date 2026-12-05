@@ -152,15 +152,16 @@
         problems.map((h) => `<li>${esc(h.job)}: ${esc(h.detail)}</li>`).join("") + s.warnings.map((w) => `<li>${esc(w)}</li>`).join("") + "</ul></div>";
     }
 
+    // Results are never pooled across strategies (different rules and fill models): the tiles show the main strategy, counts show all books.
     const sm = s.summary;
-    const allClosed = s.strategies.reduce((a, x) => a + x.stats.closed, 0);
+    const main = (s.strategies.find((x) => x.key === "p_resting") || {stats: {}}).stats;
     const tiles = [
       ["Holding now", sm.open, "stocks across all strategies"],
-      ["Closed trades", sm.closed, "since the 9 Nov reset"],
-      ["Won", allClosed ? `${sm.wins} of ${sm.closed}` : "–", allClosed ? pct(100 * sm.wins / sm.closed, false) + " win rate" : "no closed trades yet"],
-      ["Average per closed trade", pct(sm.avg_net), `after ${s.friction_pct}% costs`],
+      ["Closed trades", sm.closed, "all strategies, since the 9 Nov reset"],
+      ["Main strategy: won", main.closed ? `${main.wins} of ${main.closed}` : "–", main.closed ? pct(main.win_rate, false) + " win rate" : "no closed trades yet"],
+      ["Main strategy: average", pct(main.avg_net), `per closed trade after ${s.friction_pct}% costs`],
     ];
-    $("tiles").innerHTML = tiles.map(([k, v, sub]) => `<div class="panel tile"><div class="k">${esc(k)}</div><div class="v ${k.startsWith("Average") ? cls(sm.avg_net) : ""}">${esc(v)}</div><div class="muted" style="font-size:12px">${esc(sub)}</div></div>`).join("");
+    $("tiles").innerHTML = tiles.map(([k, v, sub]) => `<div class="panel tile"><div class="k">${esc(k)}</div><div class="v ${k.endsWith("average") ? cls(main.avg_net) : ""}">${esc(v)}</div><div class="muted" style="font-size:12px">${esc(sub)}</div></div>`).join("");
 
     // Today
     const lines = [];

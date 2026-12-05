@@ -3818,136 +3818,23 @@ def detect_scan(symbols, listing_map):
     return signals_found
 
 def weekly_summary():
-    """Generate detailed institutional weekly summary with performance metrics"""
-    from db import get_all_signals_df, get_all_positions_df
-    df_signals = get_all_signals_df()
-    df_positions = get_all_positions_df()
-    
-    # Weekly stats
-    week_start = datetime.today() - timedelta(days=7)
-    
-    if not df_signals.empty and "signal_date" in df_signals.columns:
-        if df_signals["signal_date"].dt.tz is None and week_start.tzinfo is not None:
-            week_start = week_start.replace(tzinfo=None)
-        elif df_signals["signal_date"].dt.tz is not None and week_start.tzinfo is None:
-            from db import IST
-            week_start = week_start.replace(tzinfo=IST)
-            
-        weekly_signals = len(df_signals[df_signals["signal_date"] >= week_start])
-    else:
-        weekly_signals = 0
+    """
+    The weekly review (2026-12-05): one message per week, each strategy on its own with its results after costs, from the same snapshot as the
+    evening report (period_review.py).  The old summary pooled every book and showed an unexplained "Evidence Store x/50".  The Saturday
+    weekly-audit workflow normally sends it first; this Sunday run then finds it delivered and does not repeat it.
+    """
+    import period_review
+    period_review.main(["--kind", "weekly"])
 
-    active_live = len(df_positions[df_positions["status"] == "ACTIVE"]) if not df_positions.empty and "status" in df_positions.columns else 0
-    active_paper = len(df_positions[df_positions["status"] == "PAPER_ONLY"]) if not df_positions.empty and "status" in df_positions.columns else 0
-    closed_count = len(df_positions[df_positions["status"].isin(["CLOSED", "PAPER_CLOSED"])]) if not df_positions.empty and "status" in df_positions.columns else 0
-    
-    performance_text = ""
-    if active_live > 0 and "pnl_pct" in df_positions.columns:
-        active_df = df_positions[df_positions["status"] == "ACTIVE"]
-        avg_pnl = active_df["pnl_pct"].mean()
-        best_position = active_df.loc[active_df["pnl_pct"].idxmax()] if not active_df.empty else None
-        worst_position = active_df.loc[active_df["pnl_pct"].idxmin()] if not active_df.empty else None
-        
-        best_str = f"{best_position['symbol']} ({best_position['pnl_pct']:+.1f}%)" if best_position is not None else "N/A"
-        worst_str = f"{worst_position['symbol']} ({worst_position['pnl_pct']:+.1f}%)" if worst_position is not None else "N/A"
-        pnl_sign = '+' if avg_pnl >= 0 else ''
-        pnl_c = '🟢' if avg_pnl >= 0 else '🔴'
-        
-        performance_text = f"""
-
-📈 <b>Live Book Highlights:</b>
-• Average Unrealized: {pnl_c} <b>{pnl_sign}{avg_pnl:.2f}%</b>
-• Top Position: <b>{best_str}</b>
-• Lagging: <b>{worst_str}</b>"""
-
-    # Strategy Evidence 50-Sample Milestone Progress
-    ev_count = 0
-    try:
-        from db import db
-        if db is not None:
-            ev_count = db["strategy_evidence"].count_documents({})
-    except Exception:
-        pass
-
-    if ev_count >= 50:
-        evidence_text = f"""
-
-🎯 <b>Evidence Store:</b> <b>{ev_count}/50</b> ✅ <i>Milestone Reached!</i>"""
-    else:
-        evidence_text = f"""
-
-⏳ <b>Evidence Store:</b> <b>{ev_count}/50</b> ({(ev_count/50)*100:.0f}%) — <i>Passive gathering active</i>"""
-    
-    msg = f"""📊 <b>AlphaPulse | WEEKLY SUMMARY</b>
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-
-📅 <b>{week_start.strftime('%d %b')} – {datetime.today().strftime('%d %b %Y')}</b>
-
-🔍 <b>Portfolio &amp; Signals (7d)</b>
-• Signals: <b>{weekly_signals}</b>  •  Closed: <b>{closed_count}</b>
-• Live Book: <b>{active_live}</b> active  •  Paper Book: <b>{active_paper}</b>
-{performance_text}{evidence_text}
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-⚡ <i>AlphaPulse v{SCANNER_VERSION}</i>"""
-    
-    send_telegram(msg)
 
 def monthly_review():
-    """Generate detailed institutional monthly review with comprehensive stats"""
-    from db import get_all_signals_df, get_all_positions_df
-    df_signals = get_all_signals_df()
-    df_positions = get_all_positions_df()
-    
-    # Monthly stats
-    month_start = datetime.today().replace(day=1)
-    
-    if not df_signals.empty and "signal_date" in df_signals.columns:
-        if df_signals["signal_date"].dt.tz is None and month_start.tzinfo is not None:
-            month_start = month_start.replace(tzinfo=None)
-        elif df_signals["signal_date"].dt.tz is not None and month_start.tzinfo is None:
-            from db import IST
-            month_start = month_start.replace(tzinfo=IST)
-            
-        monthly_signals = len(df_signals[df_signals["signal_date"] >= month_start])
-    else:
-        monthly_signals = 0
-        
-    total_signals = len(df_signals)
-    
-    # Grade distribution
-    if total_signals > 0 and "grade" in df_signals.columns:
-        grade_dist = df_signals["grade"].value_counts()
-        grade_text = "\n".join([f"• {grade}: {count}" for grade, count in grade_dist.items()])
-    else:
-        grade_text = "• No signals yet"
-    
-    # Position stats
-    if not df_positions.empty and "status" in df_positions.columns:
-        active_live = len(df_positions[df_positions["status"] == "ACTIVE"])
-        active_paper = len(df_positions[df_positions["status"] == "PAPER_ONLY"])
-        closed_positions = len(df_positions[df_positions["status"].isin(["CLOSED", "PAPER_CLOSED"])])
-    else:
-        active_live = 0
-        active_paper = 0
-        closed_positions = 0
-    
-    msg = f"""📊 <b>AlphaPulse | MONTHLY STRATEGY &amp; PORTFOLIO REVIEW</b>
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+    """
+    The monthly review of the previous month (2026-12-05), from the same snapshot as the evening report (monthly_strategy_audit.py ->
+    core/period_review.py).  The 09:00 monthly workflow normally sends it first; this run then finds it delivered and does not repeat it.
+    """
+    import monthly_strategy_audit
+    monthly_strategy_audit.run_monthly_audit()
 
-📅 <b>{month_start.strftime('%B %Y')}</b>
-
-📈 <b>Monthly Activity</b>
-• Signals: <b>{monthly_signals}</b>  •  Closed Trades: <b>{closed_positions}</b>
-• Live Book: <b>{active_live}</b> active  •  Paper Book: <b>{active_paper}</b>
-
-🎯 <b>Setup Distribution</b>
-{grade_text}
-
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-⚡ <i>AlphaPulse v{SCANNER_VERSION}</i>"""
-    
-    send_telegram(msg)
 
 def format_alphapulse_portfolio_report():
     """Format a streamlined, institutional EOD Daily Portfolio & Risk Report for AlphaPulse."""

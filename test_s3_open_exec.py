@@ -44,8 +44,9 @@ class TestHelpers(unittest.TestCase):
         # the real Saturday case: snapshot stamped today, last trade Friday 15:50 -> not today's book
         fri = str(int(pd.Timestamp("2026-12-04 15:50:01", tz="Asia/Kolkata").timestamp() * 1000))
         self.assertIn("no trade in today's session", S.stale_reason(quote(lt=fri), MON))
-        pre = str(int(pd.Timestamp("2026-12-07 09:07:00", tz="Asia/Kolkata").timestamp() * 1000))   # pre-open auction only
-        self.assertFalse(S.quote_is_fresh(quote(lt=pre), MON))
+        pre = str(int(pd.Timestamp("2026-12-07 09:07:00", tz="Asia/Kolkata").timestamp() * 1000))   # pre-open auction trade
+        self.assertFalse(S.quote_is_fresh(quote(lt=pre, ts="2026-12-07T09:07:30+05:30"), MON))      # snapshot before the open
+        self.assertTrue(S.quote_is_fresh(quote(lt=pre), MON))                                        # after the open: today's book
         self.assertIn("last-trade time", S.stale_reason(quote(lt=None), MON))
 
     def test_walk_book_buy_and_sale(self):

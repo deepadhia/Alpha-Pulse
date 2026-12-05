@@ -83,8 +83,11 @@ class World:
         return {s: self._quotes[s] for s in syms if s in self._quotes}
 
 
-def quote(o, bid, ask, ltp=None, uc=120.0, lc=80.0):
-    return dict(open=o, high=o, low=o, ltp=ltp or o, bid=bid, ask=ask, bid_qty=1, ask_qty=1, upper_circuit=uc, lower_circuit=lc, ts="t")
+def quote(o, bid, ask, ltp=None, uc=120.0, lc=80.0, day="2026-11-12"):
+    """Upstox-shaped quote of `day`'s session: snapshot 09:17:40, last trade 09:15:20 (epoch ms string)."""
+    lt = str(int(pd.Timestamp(f"{day} 09:15:20", tz="Asia/Kolkata").timestamp() * 1000))
+    return dict(open=o, high=o, low=o, ltp=ltp or o, bid=bid, ask=ask, bid_qty=1, ask_qty=1, upper_circuit=uc, lower_circuit=lc,
+                ts=f"{day}T09:17:40+05:30", last_trade_ts=lt)
 
 
 class TestMorningEntries(unittest.TestCase):
@@ -189,7 +192,7 @@ class TestMorningExits(unittest.TestCase):
         self.assertFalse(p.get("exit_settled"))
         self.assertEqual(p["exit_deferred_days"], 1)
         nxt = datetime(2026, 11, 13, 9, 18, tzinfo=IST)
-        w._quotes = {"ABC": quote(78.0, 77.9, 78.1)}
+        w._quotes = {"ABC": quote(78.0, 77.9, 78.1, day="2026-11-13")}
         rep2 = run_morning(w.deps, nxt)                                       # the next trading day sells at its own open bid
         self.assertEqual(len(rep2["sold"]), 1)
         self.assertEqual(w.positions.find_one({"symbol": "ABC"})["exit_price"], 77.9)
@@ -209,7 +212,7 @@ class TestReentry(unittest.TestCase):
         self.assertEqual((p["status"], p["exit_settled"], p["exit_deferred_days"], p["exit_price_decision"]), ("ACTIVE", False, 0, None))
         # and when this new trade is closed by the stop job, its sale is settled with the right decision price
         p.update(status="CLOSED", exit_price=99.0, exit_date=datetime(2026, 11, 13, tzinfo=timezone.utc))
-        w._quotes = {"ABC": quote(98.0, 97.9, 98.1)}
+        w._quotes = {"ABC": quote(98.0, 97.9, 98.1, day="2026-11-16")}
         rep = run_morning(w.deps, datetime(2026, 11, 16, 9, 18, tzinfo=IST))
         self.assertEqual(len(rep["sold"]), 1)
         self.assertEqual(w.positions.find_one({"symbol": "ABC"})["exit_price_decision"], 99.0)

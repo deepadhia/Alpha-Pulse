@@ -13,8 +13,18 @@ LATE = datetime(2026, 11, 12, 10, 40, tzinfo=IST)
 ORDER = dict(symbol="ABC", trigger=101.5, limit=102.5, quantity=20, order_date="2026-11-12", stop_alert=90.0)
 
 
-def q(open_=101.0, bid=100.9, ask=101.1, ltp=101.0, uc=110.0, lc=90.0):
-    return dict(open=open_, high=open_, low=open_, ltp=ltp, bid=bid, ask=ask, bid_qty=100, ask_qty=100, upper_circuit=uc, lower_circuit=lc, ts="t")
+SNAP = "2026-11-12T09:17:40.100+05:30"                                                   # Upstox snapshot time
+LAST_TRADE = str(int(pd.Timestamp("2026-11-12 09:15:20", tz="Asia/Kolkata").timestamp() * 1000))        # Upstox last_trade_time (epoch ms string)
+
+
+def q(open_=101.0, bid=100.9, ask=101.1, ltp=101.0, uc=110.0, lc=90.0, ts=SNAP, lt=LAST_TRADE, asks=None, bids=None):
+    d = dict(open=open_, high=open_, low=open_, ltp=ltp, bid=bid, ask=ask, bid_qty=100, ask_qty=100, upper_circuit=uc, lower_circuit=lc, ts=ts,
+             last_trade_ts=lt)
+    if asks is not None:
+        d["asks"] = asks
+    if bids is not None:
+        d["bids"] = bids
+    return d
 
 
 class TestEntryAtOpen(unittest.TestCase):
@@ -238,3 +248,56 @@ class TestUpstoxParsing(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestOpenTimeBook(unittest.TestCase):
+    """RESTING_VERSION 1.2.0 (2026-12-05): only today's live book is used, and the order is priced against the visible book."""
+
+    def test_version(self):
+        self.assertEqual(X.RESTING_VERSION, "1.2.0")
+
+    def test_saturday_snapshot_of_fridays_book_is_refused(self):
+        # verified live 2026-12-05: the snapshot carries the fetch time, the last trade is from the previous session
+        fri = str(int(pd.Timestamp("2026-11-11 15:50:01", tz="Asia/Kolkata").timestamp() * 1000))
+        d = X.decide_entry_at_open(ORDER, q(open_=102.0, bid=101.9, ask=102.1, lt=fri), EARLY)
+        self.assertEqual(d["action"], "WAIT")
+        self.assertIn("no trade in today's session", d["reason"])
+        self.assertEqual(X.decide_exit_at_open(q(open_=95.0, bid=94.8, ask=95.2, lt=fri), EARLY)["action"], "WAIT")
+
+    def test_snapshot_from_another_day_or_before_the_open_or_unknown_is_refused(self):
+        self.assertIn("not taken today", X.stale_reason(q(ts="2026-11-11T09:17:00+05:30"), EARLY.date()))
+        self.assertIn("before the 09:15 open", X.stale_reason(q(ts="2026-11-12T09:07:00+05:30"), EARLY.date()))
+        self.assertIn("not taken today", X.stale_reason(q(ts="t"), EARLY.date()))
+        self.assertIn("last-trade time", X.stale_reason(q(lt=None), EARLY.date()))
+
+    def test_pre_open_auction_trade_counts_as_today(self):
+        auction = str(int(pd.Timestamp("2026-11-12 09:08:00", tz="Asia/Kolkata").timestamp() * 1000))
+        self.assertIsNone(X.stale_reason(q(lt=auction), EARLY.date()))
+
+    def test_buy_walks_the_visible_asks(self):
+        d = X.decide_entry_at_open(ORDER, q(open_=102.0, bid=101.9, ask=102.1, asks=[(102.1, 1), (102.2, 10), (102.4, 50)]), EARLY)
+        self.assertEqual(d["action"], "FILL")
+        self.assertAlmostEqual(d["price"], round((1 * 102.1 + 10 * 102.2 + 9 * 102.4) / 20, 2))
+        self.assertEqual(d["best_ask"], 102.1)
+        self.assertFalse(d["depth_shortfall"])
+
+    def test_buy_beyond_the_visible_book_is_priced_at_the_limit(self):
+        d = X.decide_entry_at_open(ORDER, q(open_=102.0, bid=101.9, ask=102.1, asks=[(102.1, 5), (103.0, 50)]), EARLY)
+        self.assertAlmostEqual(d["price"], round((5 * 102.1 + 15 * 102.5) / 20, 2))
+        self.assertTrue(d["depth_shortfall"])
+
+    def test_sale_walks_the_visible_bids(self):
+        d = X.decide_exit_at_open(q(open_=95.0, bid=94.8, ask=95.2, bids=[(94.8, 5), (94.6, 100)]), EARLY, 20)
+        self.assertEqual(d["action"], "SELL")
+        self.assertAlmostEqual(d["price"], round((5 * 94.8 + 15 * 94.6) / 20, 2))
+        self.assertEqual(d["best_bid"], 94.8)
+
+    def test_quote_without_book_levels_uses_the_best_level(self):
+        self.assertEqual(X.decide_entry_at_open(ORDER, q(open_=102.0, bid=101.9, ask=102.1), EARLY)["price"], 102.1)
+        self.assertEqual(X.decide_exit_at_open(q(open_=95.0, bid=94.8, ask=95.2), EARLY, 20)["price"], 94.8)
+
+    def test_book_fields_are_recorded(self):
+        fill = X.decide_entry_at_open(ORDER, q(open_=102.0, bid=101.9, ask=102.1, asks=[(102.1, 1), (102.3, 100)]), EARLY)
+        doc = X.build_position_doc(ORDER, fill, 90.0, datetime(2026, 11, 12, 9, 17), "3.8.0", 100000.0)
+        self.assertEqual((doc["resting_version"], doc["fill_best_ask"], doc["fill_depth_shortfall"]), ("1.2.0", 102.1, False))
+        self.assertAlmostEqual(doc["entry_price"], round((1 * 102.1 + 19 * 102.3) / 20, 2))

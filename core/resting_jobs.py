@@ -157,7 +157,7 @@ def run_morning(deps: Deps, now_ist: datetime) -> dict:
     # circuit deferral keeps the slot occupied and the normal cap check applies.
     for p in exits:
         sym = p["symbol"]
-        d = X.decide_exit_at_open(quotes.get(sym), now_ist)
+        d = X.decide_exit_at_open(quotes.get(sym), now_ist, p.get("quantity"))
         if d["action"] == "SELL":
             out = X.settle_exit(deps.positions_col, deps.ledger_append, p, d, day)
             rep["sold"].append(f"{sym}: SELL @ {d['price']:.2f} (best bid; decision close {out['exit_price_decision']:.2f}; P&L {out['pnl_pct']:+.1f}%)")

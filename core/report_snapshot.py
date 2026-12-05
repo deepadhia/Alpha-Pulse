@@ -36,8 +36,9 @@ STRATEGIES: Dict[str, dict] = {
             "Sells if the trade has made no progress after 14 days (10 sessions).",
             "Paper test: fills use the real opening price or 1-minute prices; no broker order is sent.",
         ],
-        fills=dict(level="realistic", entry="Real best ask at the 09:15 open when the price gaps above the trigger; otherwise the 1-minute bar that crosses the trigger plus the measured spread.",
-                   exit="Sold at the next open at the real best bid (lower-circuit days wait)."),
+        fills=dict(level="realistic", entry="Gaps above the buy level: the real 09:15 ask, walking the order book up to the limit (today's book only). "
+                                             "Crosses it later: the 1-minute bar where it crossed plus the stock's real measured spread.",
+                   exit="Sold at the next 09:15 open against the real bids, walking the order book (lower-circuit days wait)."),
         needed=20,
     ),
     "p_scanner": dict(
@@ -223,6 +224,11 @@ def verdict(needed: int, closed: int) -> dict:
 
 # ---------------------------------------------------------------------------------------------------------- rows
 
+def record_version(doc: dict) -> Optional[str]:
+    """The version that priced the trade: P resting fill rules, the S3 paper book, else the scanner milestone."""
+    return doc.get("resting_version") or doc.get("s3_version") or doc.get("version")
+
+
 def open_row(doc: dict, as_of: str, closes: Dict[str, dict]) -> dict:
     sym = doc["symbol"]
     entry = _num(doc.get("entry_price"))
@@ -242,7 +248,7 @@ def open_row(doc: dict, as_of: str, closes: Dict[str, dict]) -> dict:
         stop_vs_entry_pct=round((stop / entry - 1.0) * 100.0, 2) if stop and entry else None,
         days_held=days_between(entry_day, as_of),
         quantity=_num(doc.get("quantity")),
-        setup=doc.get("grade"),
+        setup=doc.get("grade"), version=record_version(doc),
     )
 
 
@@ -255,7 +261,7 @@ def closed_row(doc: dict) -> dict:
         pnl_pct=None if pnl is None else round(pnl, 2),
         net_pct=None if pnl is None else round(pnl - FRICTION_PCT, 2),
         days_held=days_between(entry_day, exit_day),
-        exit_reason=plain_exit_reason(doc.get("exit_reason")),
+        exit_reason=plain_exit_reason(doc.get("exit_reason")), version=record_version(doc),
     )
 
 
@@ -273,7 +279,7 @@ def s3_open_row(pos: dict, mark: Optional[dict], as_of: str) -> dict:
         stop=None if stop is None else round(stop, 2),
         stop_gap_pct=round((price - stop) / price * 100.0, 2) if price and stop else None,
         stop_vs_entry_pct=round((stop / entry - 1.0) * 100.0, 2) if stop and entry else None,
-        days_held=days_between(entry_day, as_of), quantity=_num(pos.get("quantity")), setup=pos.get("klass"),
+        days_held=days_between(entry_day, as_of), quantity=_num(pos.get("quantity")), setup=pos.get("klass"), version=record_version(pos),
     )
 
 
@@ -334,6 +340,8 @@ def build_snapshot(*, position_groups: Dict[str, dict], s3_positions: Iterable[d
         closed = [r for r in b["closed"] if r["net_pct"] is not None]
         open_net = [r["pnl_pct"] - FRICTION_PCT for r in b["open"] if r["pnl_pct"] is not None]
         st = stats([r["net_pct"] for r in closed], open_net, [r["days_held"] for r in closed if r["days_held"] is not None])
+        # every holding counts as held, also one bought on the latest session that has no price yet (its P&L is not in the average)
+        st.update(open=len(b["open"]), open_unpriced=len(b["open"]) - len(open_net))
         strategies.append(dict(
             key=key, **meta, paper=key != "p_scanner", active=SWITCH_KEY.get(key) not in switched_off,
             stats=st, verdict=verdict(meta["needed"], st["closed"]), equity=equity_curve(closed),

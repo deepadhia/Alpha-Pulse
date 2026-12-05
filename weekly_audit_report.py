@@ -94,7 +94,7 @@ def _load_db():
 
 # ─── Telegram ─────────────────────────────────────────────────────────────────
 
-def send_telegram_alert(msg: str):
+def send_telegram_alert(msg: str, priority: str = "problem"):
     """
     Send an HTML-formatted Telegram message.
     Only fires in CI (GITHUB_ACTIONS=true) — bypassed silently on local runs.
@@ -112,7 +112,7 @@ def send_telegram_alert(msg: str):
 
     try:
         from utils import send_telegram_msg
-        send_telegram_msg(msg, bot_token=bot_token, chat_id=chat_id)
+        send_telegram_msg(msg, bot_token=bot_token, chat_id=chat_id, priority=priority)
     except Exception as e:
         print(f"[Telegram] Communication error: {e}")
 
@@ -1398,92 +1398,20 @@ def _build_telegram_message(
     n_errors: int,
     n_warnings: int,
 ) -> str:
-    """Build HTML Telegram summary from audit results."""
-    from datetime import timezone
-    ist_now = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).strftime("%Y-%m-%d %H:%M IST")
-
-    if n_errors > 0:
-        status_icon  = "\U0001f534"   # red circle
-        status_label = "CRITICAL ERRORS"
-    elif n_warnings > 0:
-        status_icon  = "\u26a0\ufe0f"
-        status_label = "WARNINGS"
-    else:
-        status_icon  = "\U0001f7e2"   # green circle
-        status_label = "ALL CLEAR"
-
-    wr  = perf_data.get("win_rate")
-    ap  = perf_data.get("avg_pnl")
-    ca  = perf_data.get("cohort_avg")
-    n_c = perf_data.get("n_closed", "?")
-    n_a = perf_data.get("n_active", "?")
-
+    """
+    Problem-only Telegram message (2026-12-05).  The weekly REVIEW (period_review.py, per-strategy results from the evening report's snapshot)
+    replaces the old performance snapshot, which pooled every closed record into one win rate.  This audit now speaks only when a data check
+    fails; its warnings and repairs are summarised in the weekly review under "Data checks".  `perf_data` stays in system_audits for history.
+    """
     from utils import escape_html_text
-
-    lines = [
-        f"📋 <b>AlphaPulse | WEEKLY SYSTEM AUDIT</b>",
-        f"━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━",
-        "",
-        f"📅 <b>{ist_now}</b>  •  🔖 <code>{escape_html_text(audit_id)}</code>",
-        f"Status: {status_icon} <b>{status_label}</b>  •  Errors: <b>{n_errors}</b> | Warns: <b>{n_warnings}</b>",
-        "",
-        "📈 <b>Performance Snapshot</b>",
-        f"• Closed trades: <b>{n_c}</b>  •  Active: <b>{n_a}</b>",
-    ]
-    if wr is not None and ap is not None:
-        lines.append(f"• Win rate: <b>{wr:.1%}</b>  •  Avg closed: <b>{ap:+.2f}%</b>")
-    elif wr is not None:
-        lines.append(f"• Win rate: <b>{wr:.1%}</b>")
-    elif ap is not None:
-        lines.append(f"• Avg closed: <b>{ap:+.2f}%</b>")
-
-    ev_c = perf_data.get("evidence_count")
-    if ev_c is not None:
-        ev_t = perf_data.get("evidence_target", 50)
-        lines.append("")
-        if ev_c >= ev_t:
-            lines.append(f"🎯 <b>Evidence Milestone: {ev_c}/{ev_t}</b> ✅ <i>Reached!</i>")
-        else:
-            lines.append(f"⏳ <b>Evidence Store:</b> <b>{ev_c}/{ev_t}</b> ({(ev_c/ev_t)*100:.0f}%) — <i>Gathering active</i>")
-
-    error_findings = [f for f in findings if f["level"] == "ERROR"]
-    warn_findings  = [f for f in findings if f["level"] == "WARN"]
-
-    if error_findings:
-        lines.append("")
-        lines.append("🛑 <b>Critical Errors:</b>")
-        for f in error_findings[:6]:
-            clean = f["message"].replace("❌ ", "").replace("⚠️  ", "")
-            lines.append(f"• {escape_html_text(clean)}")
-        if len(error_findings) > 6:
-            lines.append(f"<i>...and {len(error_findings) - 6} more errors.</i>")
-
-    if warn_findings:
-        lines.append("")
-        lines.append("⚠️ <b>Warnings:</b>")
-        for f in warn_findings[:6]:
-            clean = f["message"].replace("⚠️  ", "").replace("❌ ", "")
-            lines.append(f"• {escape_html_text(clean)}")
-        if len(warn_findings) > 6:
-            lines.append(f"<i>...and {len(warn_findings) - 6} more warnings.</i>")
-
-    if not error_findings and not warn_findings:
-        lines.append("")
-        lines.append("✅ All integrity checks passed.")
-
-    # Fixes applied
+    errs = [f for f in findings if f["level"] == "ERROR"]
+    lines = [f"🛑 <b>AlphaPulse weekly data check: {n_errors} problem{'s' if n_errors != 1 else ''} found</b>", ""]
+    for f in errs[:8]:
+        lines.append(f"• {escape_html_text(f['message'].replace('❌ ', ''))}")
+    if len(errs) > 8:
+        lines.append(f"...and {len(errs) - 8} more (see the weekly audit log, {escape_html_text(audit_id)}).")
     if fixes_log:
-        lines.append("")
-        lines.append(f"🔧 <b>Fixes Applied ({len(fixes_log)}):</b>")
-        for fx in fixes_log[:4]:
-            short = fx.split(":", 2)[-1].strip()[:80]
-            lines.append(f"• {escape_html_text(short)}")
-        if len(fixes_log) > 4:
-            lines.append(f"<i>...and {len(fixes_log) - 4} more fixes.</i>")
-
-    lines.append("")
-    lines.append("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-    lines.append("⚡ <i>AlphaPulse Automated System Audit</i>")
+        lines += ["", f"{len(fixes_log)} record{'s' if len(fixes_log) != 1 else ''} repaired automatically."]
     return "\n".join(lines)
 
 
@@ -1642,9 +1570,12 @@ def main():
         except Exception as db_err:
             print(f"[AUDIT] Warning: MongoDB save failed: {db_err}")
 
-        print("[AUDIT] CI: Sending Telegram alert...")
-        tg_msg = _build_telegram_message(audit_id, perf_data, fixes_log, n_err, n_warn)
-        send_telegram_alert(tg_msg)
+        # Only a failed check is sent on its own; the weekly review (period_review.py) reports warnings and repairs.
+        if n_err > 0:
+            print("[AUDIT] CI: Sending Telegram problem alert...")
+            send_telegram_alert(_build_telegram_message(audit_id, perf_data, fixes_log, n_err, n_warn))
+        else:
+            print("[AUDIT] CI: no failed checks; summary goes into the weekly review.")
 
         # Always print to GitHub Actions log as well
         if not args.save_only:

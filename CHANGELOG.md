@@ -4,6 +4,24 @@ All notable changes, quantitative safeguards, and alerting architecture updates 
 
 ---
 
+## [v3.8.16-patch] - 2026-12-05: weekly and monthly reviews rebuilt; no pooled results
+
+* Owner asked for proper weekly and monthly reviews. Four old messages pooled different books: the weekly audit's "Performance Snapshot" (one win rate over every CLOSED record in `positions`, no cost, no cohort filter), the scanner's Sunday `weekly_summary` and 1st-of-month `monthly_review` (counts, "Live Book Highlights", an unexplained "Evidence Store x/50"), and the monthly inventory (counts only, no S3). None covered the S3 book.
+* New `core/period_review.py` + `period_review.py`: one weekly review (Saturday, after the data audit in weekly-audit.yml) and one monthly review of the previous month (1st, monthly-strategy-audit.yml via `monthly_strategy_audit.py`), built from the same snapshot as the evening report and dashboard. Per strategy: what was bought and sold in the period, holdings, all closed trades so far after the 1% cost, profit factor closed-only and including open trades (monthly adds excluding the best 3), verdict progress (20 / 40), a version split when a book holds more than one version; switched-off books in one section; job problems first. Sent with priority "report" (delivered under TELEGRAM_MODE=paper), once per period (system_audits WEEKLY_REVIEW / MONTHLY_REVIEW).
+* `weekly_audit_report.py` now messages only failed checks (priority "problem"); its warnings and repairs appear in the weekly review as "Data checks" (its pooled PERFORMANCE_GATE findings are left out). The scanner's `weekly_summary` / `monthly_review` modes call the new reviews; their schedules stay (that job also refreshes the instrument mapping) and the once-per-period record stops repeats. `core/monthly_review.py` removed.
+* Snapshot fixes: holdings bought on the latest session (no price yet) are counted (S3 showed 3 of 4); rows carry the version that priced them. Dashboard overview tiles no longer pool a win rate and average across books (they show the main strategy).
+* Validation: full suite passes; both reviews previewed read-only on production data (no send).
+
+---
+
+## [v3.8.15-patch] - 2026-12-05: today's-book check and order-book pricing for P; S3 paper book 1.1.0
+
+* Owner asked for the same realistic open-time execution in both paper books. P's `RESTING_VERSION` 1.1.0 -> 1.2.0 (AGENTS rule 41): an open-time quote is used only when it is today's live book (snapshot taken today at or after 09:15 IST and a trade today, from Upstox `last_trade_time`); otherwise WAIT and the evening models price the day. Verified live on Saturday 2026-12-05: the Upstox snapshot carries the fetch time while the book is Friday's (last trade Friday 15:50), so a timestamp-only check (Learning-Lab's) would accept a stale book. A gap-up buy now walks the visible ask levels up to the limit and an open sale walks the visible bids (a 4 Dec audited book had 1 share at the best ask); shares beyond the visible book are priced at the limit / one tick under the last bid and flagged `depth_shortfall`. Records gain fill_best_ask, fill_ask_qty, fill_depth_shortfall, exit_best_bid, exit_bid_qty, exit_depth_shortfall. P's scorecard splits cohorts by resting_version, so 1.2.0 trades are counted apart from the 1.1.0 trades.
+* S3 paper book 1.1.0 (AGENTS rule 36: the recorded fill convention changed in v3.8.14 without a version bump). Paper rules and fingerprint are unchanged; the open-time logic is now P's single implementation (`core/s3_open_exec.py` calls `core/resting_exec.py`). `S3_PAPER_COHORT` pools 1.0.0 and 1.1.0: identical signals and exits, and a re-price of three 1.0.0 fills with the new model differed by at most 0.2%. Every record names its fill and exit model.
+* SCANNER_VERSION untouched. Validation in SESSION_HANDOFF section 27.
+
+---
+
 ## [v3.8.14-patch] - 2026-12-05: release today's execution, reporting and entry-date fixes
 
 * Owner approved deploying the accumulated 5 Dec changes after validation. Preserve accepted entry_date on same-trade updates so naive UTC re-saves cannot shift it backwards and trigger premature time exits. The prior approved production date repairs are documented in SESSION_HANDOFF; this release does not replay those writes or rewrite historical exits.

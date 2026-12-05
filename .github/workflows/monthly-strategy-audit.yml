@@ -31,17 +31,26 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Run Monthly Strategy Health & Alpha Audit
+      # Monthly review of the previous calendar month: each strategy's month and results so far (profit factor three ways), from the same
+      # snapshot as the evening report and the dashboard (period_review.py / core/period_review.py).  Never pooled across strategies.
+      - name: Build snapshot (read-only)
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
+        run: python dashboard_export.py
+
+      - name: Send monthly review
         env:
           MONGO_URI: ${{ secrets.MONGO_URI }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          UPSTOX_API_KEY: ${{ secrets.UPSTOX_API_KEY }}
-          UPSTOX_API_SECRET: ${{ secrets.UPSTOX_API_SECRET }}
-          UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+          PYTHONIOENCODING: utf-8
         run: |
-          python monthly_strategy_audit.py
+          python monthly_strategy_audit.py --snapshot dashboard/data.json
 
       - name: Upload Monthly Audit Report Artifact
         uses: actions/upload-artifact@v4

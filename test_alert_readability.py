@@ -2,7 +2,6 @@
 import unittest
 import pandas as pd
 from datetime import datetime
-from core.monthly_review import build_review
 from core.alert_layout import execution_card
 import sys
 from types import SimpleNamespace
@@ -31,10 +30,6 @@ class TestReadableCards(unittest.TestCase):
             text = build_message([row], [], pd.Timestamp("2026-12-02"), pd.Timestamp("2026-12-01"))["text"]
         self.assertIn("Peak: +2.3%", text)
 
-    def test_monthly_missing_date_is_excluded_without_crashing(self):
-        report = build_review([dict(entry_date=pd.NaT, version="3.8.0", status="CLOSED")], datetime(2026, 12, 2))
-        self.assertEqual(report["excluded"], 1)
-
     def test_dated_execution_keeps_the_stock_name_on_its_own_line(self):
         text = execution_card("KNACK 2026-12-01: trigger not reached (high 204.25 < trigger 225.35)")
         self.assertIn("<b>KNACK</b>\nSession: 2026-12-01\nStatus: Not triggered", text)
@@ -43,17 +38,6 @@ class TestReadableCards(unittest.TestCase):
         text = execution_card("ARHAM: BUY 44 @ 222.37 (ask, spread 98 bps; trigger 222.00)")
         self.assertIn("<b>ARHAM</b>\nAction: BUY\nQuantity: 44\nFill price: ₹222.37", text)
         self.assertNotIn("spread 98 bps;", text)
-
-    def test_monthly_review_keeps_versions_and_sources_separate(self):
-        base = dict(entry_date="2026-11-01", status="ACTIVE", grade="LISTING_BREAKOUT")
-        rows = [dict(base, version="3.5.0"), dict(base, version="3.8.0"),
-                dict(base, version="3.8.0", entry_source="RESTING_AUTOFILL"),
-                dict(base, version="3.8.0", _backfilled=True)]
-        report = build_review(rows, datetime(2026, 12, 2, 3, 18))
-        self.assertEqual(len(report["cohorts"]), 3)
-        self.assertEqual(report["excluded"], 1)
-        for unsupported in ("Benchmark Proof", "Zero Open Strategy Leaks", "Eliminated", "+11.2%", "Win Rate"):
-            self.assertNotIn(unsupported, report["text"])
 
 
 class TestS3SessionRetries(unittest.TestCase):

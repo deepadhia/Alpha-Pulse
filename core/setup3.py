@@ -48,8 +48,11 @@ PAPER_PARAMS = Setup3Params(max_turn_cr=PAPER_MAX_TURN_CR)
 # position and heartbeat carries it, and the scorecard judges one version only, so a rule change can never blend into an old forward sample.
 # Change any paper rule (turnover cap, trigger, limit, age window, pivot age, proximity, X1 exits, slippage assumption) => bump this string, record
 # the change in CHANGELOG.md, and update S3_RULES_FINGERPRINT_V1 in test_s3_paper.py (the test fails until you do).
-S3_PAPER_VERSION = "1.0.0"
-S3_PAPER_COHORT = ("1.0.0",)
+# 1.1.0 (2026-12-05): same paper RULES (fingerprint unchanged), new EXECUTION: real open-time book, minute bars + measured spread, automatic
+# sales (core/s3_autofill.py EXEC_VERSION 3.0.0, core/s3_open_exec.py).  1.0.0 trades are pooled: identical signals and exits, and a re-price of
+# three 1.0.0 fills with the new model differed by at most 0.2%; every record names its fill_model / exit_model.
+S3_PAPER_VERSION = "1.1.0"
+S3_PAPER_COHORT = ("1.0.0", "1.1.0")
 
 
 def paper_rules_fingerprint() -> str:

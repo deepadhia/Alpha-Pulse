@@ -15,6 +15,13 @@ Execution model (ported from Learning-Lab `paper/manager.py`; every record names
   EXIT   the stop is decided on the CLOSE (live job, 18:30 IST) and the sale happens at the NEXT open: SELL at the best BID of the first quote after
     the open; no bid or the lower circuit reached = deferred to the next session.                                                 model quote_bid_open
     Without an open-time quote the next daily open less the modelled spread; a locked-down day defers the sale.                    model daily_open_tier_spread
+  OPEN-TIME BOOK (1.2.0, 2026-12-05, ideas from Learning-Lab `paper/manager.py`):
+    * A quote is used only when it is TODAY's live book: snapshot taken today at or after 09:15 IST AND the stock has traded today (last trade time).
+      The snapshot time alone proves nothing: Upstox stamps a Saturday quote with Saturday's time while the book is Friday's.  Otherwise WAIT (the
+      evening models price the day from its session data).
+    * The order is priced against the visible book, not the best level alone: a buy walks the ask levels up to the limit, a sale walks the bid levels
+      (one real 4 Dec book showed a single share at the best ask).  Shares beyond the visible book are priced at the limit (buy) or one tick under the
+      last bid (sale) and flagged `depth_shortfall`.  A quote without book levels (older format) uses the best level for the whole order.
   Why it matters: the live stop job records the DECISION-day close as the exit price; a real sale happens at the next open.  `settle_exit` replaces it
   with the realised price and appends an EXIT_SETTLED ledger event, keeping the decision price.
 
@@ -31,7 +38,7 @@ from core.execution_model import is_locked_down, is_locked_up
 from core.realistic_friction import LOCK_BAND_PCT, tick_down, tick_up
 
 IST = timezone(timedelta(hours=5, minutes=30))
-RESTING_VERSION = "1.1.0"
+RESTING_VERSION = "1.2.0"                # 1.2.0: fresh-session quote check + visible-book walk at the open (1.1.0 = best level, no session check)
 ENTRY_SOURCE = "RESTING_AUTOFILL"
 ORDER_SOURCE = "resting_order_alerts.py"
 OPEN_WINDOW_END = dtime(9, 45)          # a quote taken after this is no longer the open-time book: defer to the evening models
@@ -65,6 +72,67 @@ def _in_open_window(now_ist: datetime) -> bool:
     return now_ist.astimezone(IST).time() <= OPEN_WINDOW_END
 
 
+SESSION_OPEN = dtime(9, 15)
+PRE_OPEN = dtime(9, 0)                  # the pre-open auction trade that sets the open counts as a trade of today's session
+
+
+def quote_time(ts) -> Optional[pd.Timestamp]:
+    """Naive IST time of an Upstox timestamp (ISO string, or epoch s / ms also as a digit string; naive strings are IST), else None."""
+    if ts is None or ts == "":
+        return None
+    try:
+        if isinstance(ts, (int, float)) or (isinstance(ts, str) and ts.strip().replace(".", "", 1).isdigit()):
+            v = float(ts)
+            t = pd.to_datetime(v, unit="ms" if v > 1e11 else "s", utc=True)
+        else:
+            t = pd.Timestamp(ts)
+            if t.tzinfo is None:
+                return t
+        return t.tz_convert("Asia/Kolkata").tz_localize(None)
+    except (TypeError, ValueError):
+        return None
+
+
+def stale_reason(quote: Optional[dict], day) -> Optional[str]:
+    """None when the quote is today's live book (snapshot today at or after 09:15, a trade today), else why not.  Fail closed: unknown = stale."""
+    if not quote:
+        return "no quote"
+    snap = quote_time(quote.get("ts"))
+    if snap is None or snap.date() != day:
+        return f"quote not taken today (timestamp {quote.get('ts')!r})"
+    if snap.time() < SESSION_OPEN:
+        return f"quote taken before the 09:15 open ({snap.time()})"
+    lt = quote_time(quote.get("last_trade_ts"))
+    if lt is None:
+        return "quote has no last-trade time: cannot prove it is today's book"
+    if lt.date() != day or lt.time() < PRE_OPEN:
+        return f"no trade in today's session yet (last trade {lt})"
+    return None
+
+
+def walk_book(levels, qty: float, limit: Optional[float] = None, side: str = "BUY") -> dict:
+    """
+    Average price of `qty` shares against the visible levels [(price, quantity)], best first; a BUY takes only levels at or below `limit`.
+    Returns dict(price, shown (shares visible within the limit), shortfall).  Shares beyond the visible book are priced at the worst price the order
+    could get: the limit for a buy, one tick under the last visible bid for a sale (a cautious bound).  price None when no level is usable.
+    """
+    qty = float(qty)
+    usable = [(float(p), float(q)) for p, q in levels if p and q and p > 0 and q > 0 and (side != "BUY" or limit is None or p <= limit)]
+    if qty <= 0 or not usable:
+        return dict(price=None, shown=0.0, shortfall=qty > 0)
+    left, cost = qty, 0.0
+    for p, q in usable:
+        take = min(left, q)
+        cost += take * p
+        left -= take
+        if left <= 0:
+            break
+    if left > 0:
+        worst = (float(limit) if limit is not None else usable[-1][0]) if side == "BUY" else max(tick_down(usable[-1][0] - 0.05), 0.05)
+        cost += left * worst
+    return dict(price=round(cost / qty, 2), shown=sum(q for _, q in usable), shortfall=left > 0)
+
+
 # ------------------------------------------------------------------------------------------------ entries
 def decide_entry_at_open(order: dict, quote: Optional[dict], now_ist: datetime) -> dict:
     """
@@ -78,6 +146,9 @@ def decide_entry_at_open(order: dict, quote: Optional[dict], now_ist: datetime) 
     base = dict(model="quote_ask_open", half_spread_bps=hs)
     if not _in_open_window(now_ist):
         return dict(action="PENDING", price=None, reason="quote taken after the open window: the open-time book is gone", **dict(base, model=None))
+    why = stale_reason(quote, now_ist.astimezone(IST).date())
+    if why:
+        return dict(action="WAIT", price=None, reason=f"{why}: not today's book", model=None, half_spread_bps=None)
     o = float(quote["open"])
     if o < trig:
         return dict(action="PENDING", price=None, reason=f"opened below the trigger ({o:.2f} < {trig:.2f}): priced from the session's minute bars", **base)
@@ -90,7 +161,17 @@ def decide_entry_at_open(order: dict, quote: Optional[dict], now_ist: datetime) 
         return dict(action="WAIT", price=None, reason="no ask in the book", **base)
     if ask > lim:
         return dict(action="EXPIRE", price=None, reason=f"best ask {ask:.2f} above the limit {lim:.2f}", **base)
-    return dict(action="FILL", price=round(float(ask), 2), reason=f"gap-up open {o:.2f} >= trigger {trig:.2f}, filled at the best ask", **base)
+    reason = f"gap-up open {o:.2f} >= trigger {trig:.2f}, filled at the best ask"
+    price, shortfall = round(float(ask), 2), None
+    if isinstance(quote.get("asks"), list) and quote["asks"]:
+        qty = float(order.get("quantity") or 1)
+        w = walk_book(quote["asks"], qty, lim, "BUY")
+        price, shortfall = w["price"], w["shortfall"]
+        if price != round(float(ask), 2):
+            reason += f"; {int(qty)} shares walked the book (avg {price:.2f})"
+        if shortfall:
+            reason += f"; only {int(w['shown'])} shares visible within the limit, rest priced at the limit"
+    return dict(action="FILL", price=price, reason=reason, best_ask=round(float(ask), 2), ask_qty=quote.get("ask_qty"), depth_shortfall=shortfall, **base)
 
 
 def settle_intraday_entry(order: dict, minute_df: Optional[pd.DataFrame], daily_bar: Optional[dict], prev_close: Optional[float],
@@ -132,19 +213,33 @@ def settle_intraday_entry(order: dict, minute_df: Optional[pd.DataFrame], daily_
 
 
 # -------------------------------------------------------------------------------------------------- exits
-def decide_exit_at_open(quote: Optional[dict], now_ist: datetime) -> dict:
-    """The sale of a position whose stop fired on the previous close, against the first quote after the open (action SELL | DEFER | PENDING | WAIT)."""
+def decide_exit_at_open(quote: Optional[dict], now_ist: datetime, qty: Optional[float] = None) -> dict:
+    """The sale of a position whose stop fired on the previous close, against the first quote after the open (action SELL | DEFER | PENDING | WAIT).
+    With `qty` and book levels in the quote the sale walks the visible bids."""
     if not quote or not (quote.get("open") or 0) > 0:
         return dict(action="WAIT", price=None, reason="no open-time quote yet", model=None, half_spread_bps=None)
     hs = half_spread_bps(quote)
     if not _in_open_window(now_ist):
         return dict(action="PENDING", price=None, reason="quote taken after the open window", model=None, half_spread_bps=hs)
+    why = stale_reason(quote, now_ist.astimezone(IST).date())
+    if why:
+        return dict(action="WAIT", price=None, reason=f"{why}: not today's book", model=None, half_spread_bps=None)
     bid = quote.get("bid")
     if not bid or bid <= 0:
         if _at_lower_circuit(quote):
             return dict(action="DEFER", price=None, reason="lower circuit, no bids in the book: sale deferred", model="quote_bid_open", half_spread_bps=hs)
         return dict(action="WAIT", price=None, reason="no bid in the book", model="quote_bid_open", half_spread_bps=hs)
-    return dict(action="SELL", price=round(float(bid), 2), reason="sold at the best bid after the open", model="quote_bid_open", half_spread_bps=hs)
+    reason = "sold at the best bid after the open"
+    price, shortfall = round(float(bid), 2), None
+    if qty and isinstance(quote.get("bids"), list) and quote["bids"]:
+        w = walk_book(quote["bids"], float(qty), None, "SELL")
+        price, shortfall = w["price"], w["shortfall"]
+        if price != round(float(bid), 2):
+            reason += f"; {int(qty)} shares walked the book (avg {price:.2f})"
+        if shortfall:
+            reason += f"; only {int(w['shown'])} shares visible, rest priced one tick under the last bid"
+    return dict(action="SELL", price=price, reason=reason, model="quote_bid_open", half_spread_bps=hs, best_bid=round(float(bid), 2),
+                bid_qty=quote.get("bid_qty"), depth_shortfall=shortfall)
 
 
 def settle_exit_from_daily(next_bar: Optional[dict], prev_close: Optional[float], tier_hs_bps: float) -> dict:
@@ -184,6 +279,7 @@ def build_position_doc(order: dict, fill: dict, stop: float, fill_dt: datetime, 
         "entry_source": ENTRY_SOURCE, "resting_version": RESTING_VERSION, "order_date": str(day.date()),
         "order_trigger": float(order["trigger"]), "order_limit": float(order["limit"]),
         "fill_model": fill.get("model"), "fill_reason": fill.get("reason"), "fill_half_spread_bps": fill.get("half_spread_bps"),
+        "fill_best_ask": fill.get("best_ask"), "fill_ask_qty": fill.get("ask_qty"), "fill_depth_shortfall": fill.get("depth_shortfall"),
         "fill_vs_trigger_pct": round((price / float(order["trigger"]) - 1.0) * 100.0, 3),
         # upsert_position merges into the symbol's document: a re-entry must not inherit the previous autofill trade's exit-settlement state
         "exit_settled": False, "exit_deferred_days": 0, "exit_price_decision": None, "exit_fill_model": None, "exit_fill_reason": None,
@@ -202,7 +298,8 @@ def settle_exit(positions_col, ledger_append: Optional[Callable], pos: dict, sal
     decision = pos.get("exit_price_decision") if pos.get("exit_price_decision") is not None else pos.get("exit_price")
     upd = dict(exit_price=price, exit_date=pd.Timestamp(sale_day).to_pydatetime().replace(tzinfo=timezone.utc), pnl_pct=pnl, exit_settled=True,
                exit_price_decision=decision, exit_fill_model=sale.get("model"), exit_fill_reason=sale.get("reason"),
-               exit_half_spread_bps=sale.get("half_spread_bps"), updated_at=datetime.now(timezone.utc))
+               exit_half_spread_bps=sale.get("half_spread_bps"), exit_best_bid=sale.get("best_bid"), exit_bid_qty=sale.get("bid_qty"),
+               exit_depth_shortfall=sale.get("depth_shortfall"), updated_at=datetime.now(timezone.utc))
     positions_col.update_one({"symbol": pos["symbol"], "signal_id": pos.get("signal_id")}, {"$set": upd})
     if ledger_append is not None:
         ledger_append("EXIT_SETTLED", pos["symbol"], dict(signal_id=pos.get("signal_id"), entry_price=entry, decision_price=decision, sale_price=price,
