@@ -5,6 +5,8 @@ name: Resting Morning Execution
 #   * exits whose stop fired on the previous close sell at the real best BID (lower circuit / no bid defers the sale),
 #   * every quote (bid, ask, circuit limits) is audited so the measured spread replaces the assumed tiers.
 # Orders that open below their trigger are priced after the close by the evening job (resting-order-alerts.yml) from the 1-minute bars.
+# The same run then settles the Old-IPO (S3) paper book against the real book (core/s3_open_exec.py): gap-up buys walk the visible asks up to the
+# limit, stop sales walk the visible bids, quotes not stamped today are refused, every quote is audited.  An S3 failure fails the run after P is done.
 # Started by the Cloudflare dispatcher at 03:45 UTC (09:15 IST, cloudflare-dispatcher/src/index.js); the cron below is only a backup.  GitHub start and
 # the install take a few minutes, so the quote is the first one after the open, not 09:16 exactly: the exact time is stored on every fill's audit row.
 # A quote taken after 09:45 IST is NOT treated as the open-time book (those orders are priced in the evening).  The flow is idempotent: a second start
@@ -48,6 +50,7 @@ jobs:
         env:
           MONGO_URI: ${{ secrets.MONGO_URI }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           RESTING_ORDER_CAPITAL: ${{ vars.RESTING_ORDER_CAPITAL || '100000' }}

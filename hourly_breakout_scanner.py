@@ -893,6 +893,10 @@ def main():
         send_holiday_notification_once("hourly_breakout_scanner", today_ist, send_telegram)
         return
 
+    from core.strategy_switches import is_on
+    if not is_on("hourly"):
+        logger.info("⏸️ Hourly watchlist breakouts switched off (STRATEGIES_OFF); nothing scanned.")
+        return
     scan_watchlist()
 
 if __name__ == "__main__":

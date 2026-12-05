@@ -88,8 +88,11 @@ class TestAutofill(unittest.TestCase):
         p = self.pos.docs[0]
         self.assertEqual((p["symbol"], p["status"], p["quantity"]), ("AAA", "OPEN", 50))
         self.assertTrue(p["auto_filled"])
-        self.assertIn("auto:", p["fill_model"])
+        # no minute-bar source in this test: the realistic model falls back to the replay's daily rule (same price as before)
+        self.assertEqual(p["fill_model"], "daily_bar_replay_rule")
+        self.assertEqual(p["exec_version"], af.EXEC_VERSION)
         self.assertAlmostEqual(p["entry_price"], round(100.0 * 1.003, 2))
+        self.assertTrue(res["notes"])
         self.assertEqual(self.orders.docs[0]["status"], "FILLED")
         self.assertEqual(self.orders.docs[0]["fill_price"], p["entry_price"])
 
@@ -146,7 +149,7 @@ class TestAutofill(unittest.TestCase):
         o["status"] = "FILLED"
         self.orders.docs.append(o)
         res = af.autofill(self.orders, self.pos, candles({"AAA": [("2026-11-04", 99.0, 101.0, 98.5, 100.5)]}), "2026-11-04")
-        self.assertEqual(res, dict(filled=[], expired=[], waiting=[], skipped=[]))
+        self.assertEqual(res, dict(filled=[], expired=[], waiting=[], skipped=[], notes=[]))
         self.assertEqual(self.pos.docs, [])
 
     def test_rerun_is_idempotent(self):
@@ -430,3 +433,128 @@ class TestHolidayAwareSessions(unittest.TestCase):
         with patch("utils.get_dynamic_nse_holidays", side_effect=RuntimeError("down")):
             self.assertFalse(al.enable_exchange_holidays())
             self.assertIsNone(al._is_holiday)
+
+
+def minutes(day, rows):
+    """1-minute frame from [(HH:MM, open, high, low, close)]."""
+    return pd.DataFrame([dict(TS=pd.Timestamp(f"{day} {t}"), OPEN=o, HIGH=h, LOW=l, CLOSE=c, VOLUME=1000) for t, o, h, l, c in rows])
+
+
+def history(sym, last_day="2026-11-04", n=30, close=99.0, extra=None):
+    """n quiet sessions before the order day (the spread model needs history), then `extra` rows."""
+    days = pd.bdate_range(end=pd.Timestamp(last_day) - pd.Timedelta(days=1), periods=n)
+    rows = [(str(d.date()), close, close * 1.01, close * 0.99, close) for d in days] + list(extra or [])
+    return candles({sym: rows})
+
+
+class TestRealisticEntry(unittest.TestCase):
+    """2026-12-05: S3 fills priced like policy P's resting orders (1-minute bars + half spread), not the daily rule."""
+
+    def setUp(self):
+        self.orders, self.pos = FakeCol(), FakeCol()
+
+    def run_fill(self, day_bar, minute_rows=None, minute_error=None, measured=None):
+        self.orders.docs.append(order())
+        c = history("AAA", extra=[day_bar])
+
+        def bars(sym, day):
+            if minute_error:
+                raise minute_error
+            return minutes("2026-11-04", minute_rows)
+        return af.autofill(self.orders, self.pos, c, "2026-11-04", minute_bars=bars, measured_hs=lambda s, d: measured)
+
+    def test_trigger_minute_plus_spread(self):
+        res = self.run_fill(("2026-11-04", 99.0, 101.0, 98.5, 100.5), [("09:15", 99.0, 99.5, 98.8, 99.2), ("10:02", 99.6, 100.4, 99.5, 100.2)])
+        p = self.pos.docs[0]
+        self.assertEqual(p["fill_model"], "minute_bar_tier_spread")
+        self.assertGreater(p["entry_price"], 100.0)                 # trigger plus the modelled half spread, not +0.3% by rule
+        self.assertLessEqual(p["entry_price"], 102.5)
+        self.assertIn("10:02", p["fill_reason"])
+        self.assertEqual(res["notes"], [])
+
+    def test_measured_spread_is_used_when_available(self):
+        self.run_fill(("2026-11-04", 99.0, 101.0, 98.5, 100.5), [("10:02", 99.6, 100.4, 99.5, 100.2)], measured=20.0)
+        p = self.pos.docs[0]
+        self.assertEqual(p["fill_model"], "minute_bar_measured_spread")
+        self.assertAlmostEqual(p["fill_half_spread_bps"], 20.0)
+        self.assertAlmostEqual(p["entry_price"], 100.2, places=1)    # 100.00 * (1 + 20 bps), rounded up to the tick
+
+    def test_gap_through_the_limit_does_not_fill(self):
+        self.run_fill(("2026-11-04", 103.0, 106.0, 102.8, 105.0), [("09:15", 103.0, 104.0, 102.8, 103.5)])
+        self.assertEqual(self.pos.docs, [])
+        self.assertEqual(self.orders.docs[0]["status"], "EXPIRED")
+        self.assertIn("limit", self.orders.docs[0]["expired_reason"])
+
+    def test_upper_circuit_lock_does_not_fill(self):
+        # previous close 99.0; the whole session locked at +5% (open = high = low = close)
+        self.run_fill(("2026-11-04", 103.95, 103.95, 103.95, 103.95), [("09:15", 103.95, 103.95, 103.95, 103.95)])
+        self.assertEqual(self.pos.docs, [])
+        self.assertEqual(self.orders.docs[0]["status"], "EXPIRED")
+
+    def test_minute_outage_falls_back_to_daily_rule_and_says_so(self):
+        res = self.run_fill(("2026-11-04", 99.0, 101.0, 98.5, 100.5), minute_error=RuntimeError("down"))
+        p = self.pos.docs[0]
+        self.assertEqual(p["fill_model"], "daily_bar_replay_rule")
+        self.assertIn("minute bars unavailable", res["notes"][0])
+
+    def test_session_below_trigger_needs_no_minute_call(self):
+        def boom(sym, day):
+            raise AssertionError("minute bars must not be fetched")
+        self.orders.docs.append(order())
+        af.autofill(self.orders, self.pos, history("AAA", extra=[("2026-11-04", 98.0, 99.0, 97.0, 98.5)]), "2026-11-04", minute_bars=boom)
+        self.assertEqual(self.orders.docs[0]["status"], "EXPIRED")
+
+
+class TestAutoclose(unittest.TestCase):
+    """2026-12-05: a fired S3 stop is sold automatically at the next open less the spread (it used to wait for a manual record)."""
+
+    def setUp(self):
+        self.pos = FakeCol()
+        self.pos.docs.append(dict(symbol="AAA", status="OPEN", entry_price=100.0, quantity=50, entry_date=datetime(2026, 11, 4, tzinfo=UTC)))
+
+    def row(self, exit_date="2026-11-12"):
+        return dict(symbol="AAA", status="EXITED", exit_date=pd.Timestamp(exit_date), exit_price=90.0, exit_reason="Stop Loss")
+
+    def test_sale_at_next_open_less_spread(self):
+        c = history("AAA", last_day="2026-11-12", close=91.0, extra=[("2026-11-12", 90.0, 91.0, 89.0, 90.5)])
+        out = af.autoclose(self.pos, [self.row()], c)
+        p = self.pos.docs[0]
+        self.assertEqual(p["status"], "CLOSED")
+        self.assertLess(p["exit_price"], 90.0)                       # open less the modelled spread
+        self.assertGreater(p["exit_price"], 89.0)
+        self.assertEqual(p["exit_model"], "daily_open_tier_spread")
+        self.assertEqual(p["exit_price_engine"], 90.0)
+        self.assertAlmostEqual(p["pnl_pct"], (p["exit_price"] / 100.0 - 1) * 100)
+        self.assertEqual(len(out["sold"]), 1)
+
+    def test_lower_circuit_lock_defers_then_sells(self):
+        locked = ("2026-11-12", 86.45, 86.45, 86.45, 86.45)           # prev close 91.0, locked at -5% all day
+        c = history("AAA", last_day="2026-11-12", close=91.0, extra=[locked])
+        out = af.autoclose(self.pos, [self.row()], c)
+        self.assertEqual(self.pos.docs[0]["status"], "OPEN")
+        self.assertEqual(len(out["deferred"]), 1)
+        c2 = history("AAA", last_day="2026-11-12", close=91.0, extra=[locked, ("2026-11-13", 84.0, 85.0, 82.0, 83.0)])
+        out = af.autoclose(self.pos, [self.row()], c2)
+        p = self.pos.docs[0]
+        self.assertEqual(p["status"], "CLOSED")
+        self.assertEqual(p["exit_deferred_days"], 1)
+        self.assertEqual(str(pd.Timestamp(p["exit_date"]).date()), "2026-11-13")
+
+    def test_waits_for_the_sale_session(self):
+        c = history("AAA", last_day="2026-11-12", close=91.0)
+        out = af.autoclose(self.pos, [self.row()], c)
+        self.assertEqual(self.pos.docs[0]["status"], "OPEN")
+        self.assertEqual(len(out["waiting"]), 1)
+
+    def test_dry_run_writes_nothing_and_open_rows_are_ignored(self):
+        c = history("AAA", last_day="2026-11-12", close=91.0, extra=[("2026-11-12", 90.0, 91.0, 89.0, 90.5)])
+        out = af.autoclose(self.pos, [self.row(), dict(symbol="AAA", status="OPEN")], c, apply=False)
+        self.assertEqual(self.pos.docs[0]["status"], "OPEN")
+        self.assertEqual(len(out["sold"]), 1)
+
+
+class TestSalesInMessage(unittest.TestCase):
+    def test_recorded_sales_are_listed(self):
+        m = build_message([], [], pd.Timestamp("2026-11-13"), pd.Timestamp("2026-11-12"), settled=dict(sold=["AAA: SELL 50 @ 89.80 on 2026-11-12"]))
+        self.assertIn("PAPER SALES RECORDED", m["text"])
+        self.assertTrue(m["actionable"])

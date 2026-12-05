@@ -4,6 +4,16 @@ All notable changes, quantitative safeguards, and alerting architecture updates 
 
 ---
 
+## [v3.8.14-patch] - 2026-12-05: release today's execution, reporting and entry-date fixes
+
+* Owner approved deploying the accumulated 5 Dec changes after validation. Preserve accepted entry_date on same-trade updates so naive UTC re-saves cannot shift it backwards and trigger premature time exits. The prior approved production date repairs are documented in SESSION_HANDOFF; this release does not replay those writes or rewrite historical exits.
+* Add the shared dashboard/report snapshot and evening report, Telegram delivery modes, and owner-requested switches that stop new intraday/shelf/range/hourly entries while keeping data maintenance and management of existing positions. P resting and S3 remain enabled. Repository variables keep their documented defaults.
+* S3 execution is explicitly versioned 3.0.0: fresh-session quote checks, visible bid/ask depth pricing at the open, automatic stop-sale tracking, minute-bar/spread and next-open model fallbacks. P's RESTING_VERSION remains 1.1.0; no change to its decision-price convention. This is paper execution, not verified broker fills; S3 historical fills remain as recorded.
+* Dashboard publishing is hard-disabled in the workflow pending separate Access verification. Include the application HTML despite the global *.html ignore rule; generated dashboard/data.json remains ignored and is not committed. The scheduled snapshot/report workflow can run without publishing the site.
+* Validation: full suite 636 passed (four dependency warnings), all 12 workflow YAML files parsed. Fixed test isolation (no live DB), outdated exit-emoji assertions, short consolidation fixtures that never reached the tested path, and an empty listing fixture that returned before the intended market-close cleanup. Production rules were not weakened to satisfy the tests. Cached legacy parity: EXACT MATCH, 203 trades in both engines, zero missing/extra/P&L mismatches (858 symbols, 871 listing records). No .env access, production repair, broker order or manual Telegram send performed during this release validation.
+
+---
+
 ## [v3.8.13-patch] - 2026-12-02: delivery failure visibility and defensive exit cards
 
 * Reproduced four failures before fixing them. S3 previously returned normally when Telegram returned False; it now records sent=False and raises, so the workflow is visibly failed and remains eligible for retry. Existing order persistence and fill rules are unchanged.

@@ -284,6 +284,8 @@ class TestRegressionFixes(unittest.TestCase):
     @patch('streamlined_ipo_scanner.assign_grade')
     @patch('streamlined_ipo_scanner.get_liquidity_metrics')
     @patch('streamlined_ipo_scanner.classify_pattern_type')
+    @patch("streamlined_ipo_scanner.CONSOL_WINDOWS", [3])
+    @patch("streamlined_ipo_scanner.is_market_hours", lambda: True)
     def test_stale_fallback_price_gate(self, mock_pattern, mock_liq, mock_assign, mock_grade, mock_reject, mock_cohorts, mock_last_sig, mock_live_price, mock_expected):
         # Imports
         from streamlined_ipo_scanner import detect_live_patterns
@@ -398,6 +400,8 @@ class TestRegressionFixes(unittest.TestCase):
     @patch('streamlined_ipo_scanner.get_liquidity_metrics')
     @patch('streamlined_ipo_scanner.classify_pattern_type')
     @patch('db.positions_col')
+    @patch("streamlined_ipo_scanner.CONSOL_WINDOWS", [3])
+    @patch("streamlined_ipo_scanner.is_market_hours", lambda: True)
     def test_paper_only_position_persistence(self, mock_positions_col, mock_pattern, mock_liq, mock_assign, mock_grade, mock_reject, mock_cohorts, mock_last_sig, mock_live_price, mock_expected):
         from streamlined_ipo_scanner import detect_live_patterns
         import streamlined_ipo_scanner
@@ -544,12 +548,12 @@ class TestRegressionFixes(unittest.TestCase):
 
         # 3. Exit Alert Positive
         exit_pos_msg = format_exit_alert("TESTPROFIT", "Partial Take", 150.0, 50.0, 20, 100.0)
-        self.assertIn("🟢", exit_pos_msg)
+        self.assertIn("P&L: +50.00%", exit_pos_msg)
         self.assertIn("+50.00%", exit_pos_msg)
 
         # 4. Exit Alert Negative
         exit_loss_msg = format_exit_alert("TESTLOSS", "Stop Loss", 92.0, -8.0, 12, 100.0)
-        self.assertIn("🔴", exit_loss_msg)
+        self.assertIn("P&L: -8.00%", exit_loss_msg)
         self.assertIn("-8.00%", exit_loss_msg)
 
     def test_reentry_extension_and_candle_body_guards(self):
@@ -1053,7 +1057,7 @@ class TestRegressionFixes(unittest.TestCase):
 
         # 6. scan_listing_day_breakouts halts cleanly outside market hours
         from listing_day_breakout_scanner import scan_listing_day_breakouts
-        with patch('listing_day_breakout_scanner._market_is_open_ist', return_value=False),              patch('listing_day_breakout_scanner.update_listing_data_for_new_ipos') as mock_update,              patch('listing_day_breakout_scanner.load_pending_breakouts') as mock_purge:
+        with patch('listing_day_breakout_scanner._market_is_open_ist', return_value=False), patch('listing_day_breakout_scanner.load_listing_data', return_value=pd.DataFrame([dict(symbol='PENDING_TEST', status='ACTIVE')])), patch('listing_day_breakout_scanner.update_listing_data_for_new_ipos') as mock_update, patch('listing_day_breakout_scanner.load_pending_breakouts') as mock_purge:
             scan_listing_day_breakouts()
             mock_update.assert_called_once()
             mock_purge.assert_called_with(purge_stale=True)

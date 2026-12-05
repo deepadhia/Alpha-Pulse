@@ -1,0 +1,82 @@
+name: Dashboard and Evening Report
+
+# One read-only snapshot of every book (dashboard_export.py -> dashboard/data.json), then:
+#   1. the single plain-language evening Telegram report (daily_report.py; once per session, recorded in system_audits DAILY_REPORT)
+#   2. dashboard assets (dashboard/index.html + data.json); Pages deployment is disabled in this release.
+# Runs after the evening P order job finishes (that is the last evening job), with a late cron as backup.
+#
+# Repository variables (Settings > Secrets and variables > Actions > Variables):
+#   TELEGRAM_MODE      live (default: every message as before) | paper (only this report + problems) | off (problems only)
+#   DASHBOARD_DEPLOY   reserved for a later release after Access verification; publishing is currently hard-disabled below
+#   DASHBOARD_PROJECT  Cloudflare Pages project name (default alpha-pulse-dashboard)
+#   DASHBOARD_URL      the dashboard address, printed at the end of the report
+#   DAILY_REPORT       set to false to stop the evening report
+#   STRATEGIES_OFF     setups that open no new trades (core/strategy_switches.py); unset = scanner_intraday,shelf,range,hourly; none = all on
+# Secrets (environment "production"): MONGO_URI, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, and for the deploy CLOUDFLARE_API_TOKEN
+# (permission: Cloudflare Pages Edit) and CLOUDFLARE_ACCOUNT_ID.
+
+on:
+  workflow_run:
+    workflows: ["Resting Order Alerts"]
+    types: [completed]
+  schedule:
+    - cron: '45 14 * * 1-5'      # 20:15 IST backup; a second start the same evening does not repeat the report
+  workflow_dispatch:
+    inputs:
+      send_report:
+        description: 'Send the evening report (skipped if already sent for this session)'
+        required: false
+        default: true
+        type: boolean
+
+concurrency:
+  group: dashboard-and-report
+  cancel-in-progress: false
+
+jobs:
+  dashboard:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --retries 10 --timeout 120 -r requirements.txt
+
+      - name: Build snapshot (read-only)
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
+        run: |
+          if [ -z "$MONGO_URI" ]; then echo "MONGO_URI is missing"; exit 1; fi
+          python dashboard_export.py
+
+      - name: Send evening report
+        if: ${{ vars.DAILY_REPORT != 'false' && (github.event_name != 'workflow_dispatch' || github.event.inputs.send_report == 'true') }}
+        env:
+          MONGO_URI: ${{ secrets.MONGO_URI }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+        run: python daily_report.py --snapshot dashboard/data.json
+
+      - name: Deploy dashboard to Cloudflare Pages
+        # This release deploys the trading/report code only. Re-enable after
+        # Cloudflare Access protection has been independently verified.
+        if: ${{ false }}
+        uses: cloudflare/wrangler-action@v3
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          command: pages deploy dashboard --project-name=${{ vars.DASHBOARD_PROJECT || 'alpha-pulse-dashboard' }} --branch=main --commit-dirty=true

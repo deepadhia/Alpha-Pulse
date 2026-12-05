@@ -2795,6 +2795,12 @@ def detect_live_patterns(symbols, listing_map):
                     else:
                         logger.info(f"✅ {sym} - breakout {days_since_breakout} days old but price ₹{entry:.2f} still holding above ₹{high2:.2f}")
                 
+                # Sideways-range setup switched off (core/strategy_switches.py): no signal, position or alert; candles are still cached above.
+                from core.strategy_switches import is_on as _setup_on
+                if not _setup_on("range"):
+                    logger.info(f"⏸️ {sym}: consolidation breakout ignored (setup switched off, STRATEGIES_OFF)")
+                    continue
+
                 # Add to signals
                 # Ensure date is a string in YYYY-MM-DD format
                 if isinstance(date, pd.Timestamp):
@@ -3614,6 +3620,11 @@ def detect_scan(symbols, listing_map):
                     
                 # FORCE PAPER ONLY FOR CONSOLIDATION TRADES (v3.4.0 out-of-sample forward test)
                 portfolio_full = True
+
+                from core.strategy_switches import is_on as _setup_on
+                if not _setup_on("range"):
+                    logger.info(f"⏸️ {sym}: consolidation breakout ignored (setup switched off, STRATEGIES_OFF)")
+                    continue
                     
                 size_mult = REGIME_SIZE_MULT.get(_mr, 0.5)
 

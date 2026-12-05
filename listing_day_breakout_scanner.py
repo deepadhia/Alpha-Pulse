@@ -2933,7 +2933,15 @@ def scan_listing_day_breakouts():
         try:
             # Check for breakout
             breakout = check_listing_day_breakout(symbol, listing_info, pending_breakouts, bulk_prices)
-            
+
+            # Setups switched off (core/strategy_switches.py) open no trade and send no alert; listing data is still recorded above.
+            if breakout and breakout.get('type') in ('BREAKOUT', 'BASE_BREAKOUT', 'SHELF_BREAKOUT', 'WATCHLIST'):
+                from core.strategy_switches import is_on, listing_signal_key
+                if not is_on(listing_signal_key(breakout.get('type'))):
+                    logger.info(f"⏸️ {symbol}: {breakout.get('type')} ignored (setup switched off, STRATEGIES_OFF)")
+                    pending_breakouts.pop(symbol, None)
+                    breakout = None
+
             if breakout:
                 signal_type = breakout.get('type', 'BREAKOUT')
                 
@@ -3034,7 +3042,11 @@ def scan_listing_day_breakouts():
     logger.info("⚡ Scanning for Re-Entry Breakouts...")
     try:
         from db import get_reentry_watchlist
-        reentry_watchlist = get_reentry_watchlist()
+        from core.strategy_switches import is_on as _setup_on
+        # Re-entries are intraday scanner entries: switched off with them (core/strategy_switches.py).
+        reentry_watchlist = get_reentry_watchlist() if _setup_on("scanner_intraday") else []
+        if not _setup_on("scanner_intraday"):
+            logger.info("⏸️ Re-entry scan skipped (scanner_intraday switched off, STRATEGIES_OFF)")
         if reentry_watchlist:
             logger.info(f"📋 Found {len(reentry_watchlist)} candidates for re-entry.")
             for pos in reentry_watchlist:

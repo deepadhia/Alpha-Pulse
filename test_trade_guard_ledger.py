@@ -292,6 +292,26 @@ class TestDbWiring(unittest.TestCase):
         self.assertIn("STOP_MOVED", self.types())
         self.assertEqual(self.types().count("POSITION_CLOSED"), 1)
 
+    def test_resaving_a_running_trade_keeps_its_entry_date(self):
+        # get_all_positions_df() hands entry_date back as naive UTC; make_utc() reads naive as IST, so each daily re-save used to
+        # move it 5.5 h earlier (ARHAM 2026-12-01 03:45 UTC -> 2026-11-30 11:15 UTC after three saves).
+        self.use()
+        self.assertTrue(self.db.upsert_position(self.doc(signal_id="S1", entry_date=TUE)))
+        stored = self.pos.docs["AAA"]["entry_date"]
+        naive_utc = stored.astimezone(timezone.utc).replace(tzinfo=None)
+        for _ in range(3):
+            self.db.upsert_position(self.doc(signal_id="S1", entry_date=naive_utc, trailing_stop=91.0))
+        self.db.upsert_position(self.doc(signal_id="S1", status="CLOSED", exit_price=94.0, exit_reason="Stop Loss",
+                                         exit_date=datetime(2026, 11, 4), pnl_pct=-6.0, entry_date=naive_utc))
+        self.assertEqual(self.pos.docs["AAA"]["entry_date"], stored)
+
+    def test_reentry_sets_a_new_entry_date(self):
+        self.use([dict(symbol="AAA", status="CLOSED", signal_id="S1", entry_price=100.0, trailing_stop=90.0,
+                       entry_date=datetime(2026, 10, 27, 5, 30, tzinfo=timezone.utc))])
+        self.assertTrue(self.db.upsert_position(self.doc(signal_id="S2", entry_date=TUE)))
+        self.assertEqual(self.pos.docs["AAA"]["entry_date"], self.db.make_utc(TUE))
+        self.assertNotIn("_allow_entry_date_change", self.pos.docs["AAA"])
+
 
 class TestLedgerCli(unittest.TestCase):
     def test_check_fill_rules(self):

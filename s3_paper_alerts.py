@@ -109,13 +109,20 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
         for x in settled["filled"]:
             lines += ["", execution_card(x)]
 
+    if settled.get("sold"):
+        lines += ["", "🔴 <b>PAPER SALES RECORDED</b> (stop-loss: sold at the open):"]
+        lines += [f"  • {e(x)}" for x in settled["sold"]]
+    if settled.get("sale_deferred"):
+        lines += ["", "⏸️ <b>SALE DEFERRED</b> (lower circuit, no buyers):"]
+        lines += [f"  • {e(x)}" for x in settled["sale_deferred"]]
+
     if settled.get("expired"):
         lines += ["", "⏳ <b>ORDERS THAT DID NOT FILL</b> (expired at market close):"]
         for x in settled["expired"]:
             lines += ["", execution_card(x)]
 
     if alerts:
-        lines += ["", "🛑 <b>STOP ALERT: mark the exit at the next open</b>"]
+        lines += ["", "🛑 <b>STOP FIRED: sold automatically at the next open</b> (real bid at 09:15)"]
         for r in alerts:
             pnl_str = f"{r['pnl_pct']:+.1f}%"
             lines += [
@@ -128,7 +135,7 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
             ]
 
     if exited:
-        lines += ["", "🚪 <b>ENGINE SAYS EXITED (record it):</b>"]
+        lines += ["", "🚪 <b>STOP FIRED, SALE NOT SETTLED YET</b> (recorded automatically once the sale session is in the data):"]
         for r in exited:
             pnl_str = f"{r['pnl_pct']:+.1f}%"
             lines += [
@@ -197,8 +204,22 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
         lines.append(f"  ! {e(w_str)}")
 
 
-    actionable = bool(alerts or exited or entries or errors or stale or settled.get("filled"))
+    actionable = bool(alerts or exited or entries or errors or stale or settled.get("filled") or settled.get("sold"))
     return dict(text="\n".join(lines), n_alerts=len(alerts), n_orders=len(entries), n_open=len(open_rows), stale=stale, actionable=actionable)
+
+
+def run_marks(rows: list, data_asof) -> list:
+    """The open-position marks this run reported, stored on its heartbeat so the dashboard shows the same prices as the job."""
+    day = str(pd.Timestamp(data_asof).date()) if data_asof is not None else None
+    out = []
+    for r in rows:
+        if r.get("error") or r.get("status") != "OPEN":
+            continue
+        num = lambda v: None if v is None or pd.isna(v) else float(v)          # plain floats: MongoDB cannot store numpy types
+        out.append(dict(symbol=str(r["symbol"]), last_close=num(r.get("last_close")), pnl_pct=num(r.get("pnl_pct")), trailing=num(r.get("trailing")),
+                        max_runup=num(r.get("max_runup")), days_held=None if r.get("days_held") is None else int(r["days_held"]),
+                        alert=bool(r.get("alert")), price_date=day))
+    return out
 
 
 def rf_report(res: dict) -> dict:
@@ -272,7 +293,20 @@ def main(argv=None):
         from core import s3_autofill
         if not a.dry_run:
             s3_store.ensure_indexes(s3_paper_orders_col, s3_paper_positions_col, s3_paper_runs_col)
-        settled = s3_autofill.autofill(s3_paper_orders_col, s3_paper_positions_col, res["candles"], run_day, apply=not a.dry_run)
+        mapping = get_instrument_key_mapping()
+        token = os.getenv("UPSTOX_ACCESS_TOKEN")
+
+        def minute_bars(sym, day):
+            from core import upstox_quotes as UQ
+            if not mapping.get(sym):
+                raise RuntimeError(f"{sym}: no instrument key")
+            return UQ.fetch_minute_bars(mapping[sym], day, token)
+
+        from core.resting_runtime import measured_half_spread
+        settled = s3_autofill.autofill(s3_paper_orders_col, s3_paper_positions_col, res["candles"], run_day, apply=not a.dry_run,
+                                       minute_bars=minute_bars, measured_hs=measured_half_spread)
+        for n in settled.get("notes", []):
+            print(f"[s3_autofill] {n}")
         print(f"[s3_autofill] filled {len(settled['filled'])}, expired {len(settled['expired'])}, waiting {len(settled['waiting'])}, skipped {len(settled['skipped'])}"
               + (" (dry run: nothing written)" if a.dry_run else ""))
         if not a.dry_run and (settled["filled"] or settled["expired"] or settled["skipped"]):
@@ -280,6 +314,25 @@ def main(argv=None):
             frozen = res["candles"]
             res = osh.s3_collect(order_day, cfg, refresh=lambda c, l, h: ({**c, **frozen}, rf_report(res)))
             rf = res.get("refresh") or rf
+    # Record the sale of every position whose stop fired (next open less the modelled spread; lower-circuit lock defers it).
+    if not a.no_autofill:
+        from core import s3_autofill
+        sales = s3_autofill.autoclose(s3_paper_positions_col, res["rows"], res["candles"], apply=not a.dry_run)
+        print(f"[s3_autoclose] sold {len(sales['sold'])}, deferred {len(sales['deferred'])}, waiting {len(sales['waiting'])}"
+              + (" (dry run: nothing written)" if a.dry_run else ""))
+        for line in sales["sold"] + sales["deferred"] + sales["waiting"]:
+            print(f"[s3_autoclose] {line}")
+        # Holdings whose stop fired on today's close: marked for the 09:15 sale at the real bid (core/s3_open_exec.py, run by resting_morning_exec.py).
+        for line in s3_autofill.mark_pending_exits(s3_paper_positions_col, res["rows"], res["candles"], apply=not a.dry_run):
+            print(f"[s3_pending_sale] {line}")
+        # What the 09:15 job did today against the real book is reported here too (the morning job sends no S3 message of its own).
+        from core import s3_open_exec
+        morning = s3_open_exec.morning_records(s3_paper_positions_col, run_day)
+        settled = dict(settled or {}, sold=morning["sold"] + sales["sold"], sale_deferred=sales["deferred"],
+                       filled=morning["filled"] + list((settled or {}).get("filled") or []))
+        if sales["sold"] and not a.dry_run:
+            frozen = res["candles"]
+            res = osh.s3_collect(order_day, cfg, refresh=lambda c, l, h: ({**c, **frozen}, rf_report(res)))
     msg = build_message(res["rows"], res["entries"], order_day, res["data_asof"], res["warnings"], settled)
     print(msg["text"])
     if a.dry_run:
@@ -290,7 +343,8 @@ def main(argv=None):
     sent = send_telegram_msg(msg["text"], disable_notification=not msg["actionable"])
     s3_store.record_run(s3_paper_runs_col, run_day, order_day=order_day.to_pydatetime(), data_asof=(res["data_asof"].to_pydatetime() if res["data_asof"] is not None else None),
                         n_open=msg["n_open"], n_alerts=msg["n_alerts"], n_orders=msg["n_orders"], stale=msg["stale"], sent=bool(sent), capital=a.capital,
-                        n_refreshed=rf.get("updated", 0), n_refresh_failed=len(rf.get("failed", {})))
+                        n_refreshed=rf.get("updated", 0), n_refresh_failed=len(rf.get("failed", {})),
+                        marks=run_marks(res["rows"], res["data_asof"]))
     if not sent:
         raise RuntimeError("S3 Telegram delivery failed; alert remains eligible for retry")
 

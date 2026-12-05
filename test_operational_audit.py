@@ -294,7 +294,7 @@ class TestPortfolioReportFormatting(unittest.TestCase):
                 "version": "3.8.0",
             }
         ]
-        with patch.object(db_module.db.positions, "find", return_value=mock_positions):
+        with patch.object(db_module, "db", types.SimpleNamespace(positions=types.SimpleNamespace(find=lambda: mock_positions))):
             rep = format_alphapulse_portfolio_report()
             self.assertIn("Stop Loss: ₹1,630.55\nStop from entry: -12.0%\nStop cushion: 17.4%", rep)
             self.assertIn("CMP: ₹1,974.20\nP&L: +6.5%", rep)

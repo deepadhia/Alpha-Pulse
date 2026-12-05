@@ -310,6 +310,15 @@ def upsert_position(position_doc: dict):
         logger.warning(f"Could not read existing position for {symbol} (guard and ledger skipped): {ex_err}")
     prev_status = (existing or {}).get("status")
     opening = status in ("ACTIVE", "PAPER_ONLY") and (existing is None or prev_status in ("CLOSED", "PAPER_CLOSED"))
+    # entry_date is fixed once a trade is accepted.  Callers that re-save a row read through get_all_positions_df() pass it back
+    # as naive UTC, which make_utc() above reads as IST: every daily save moved it 5.5 h earlier (ARHAM drifted 16.5 h in 3 days,
+    # PARASHLTH 88 h), inflating days held and firing time stops early.  Keep the stored value for the same trade; a deliberate
+    # correction passes _allow_entry_date_change=True (scripts/entry_date_drift_audit.py writes directly with a ledger note).
+    allow_entry_change = bool(position_doc.pop("_allow_entry_date_change", False))
+    same_trade = position_doc.get("signal_id", existing_full.get("signal_id")) == existing_full.get("signal_id")
+    if (not opening and not allow_entry_change and same_trade and "entry_date" in position_doc
+            and existing_full.get("entry_date") is not None):
+        position_doc.pop("entry_date")
     if opening and not position_doc.get("_backfilled") and _trade_guard_enabled():
         verdict = _validate_new_open(position_doc)
         if verdict["hard"]:

@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>AlphaPulse dashboard</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --ink: #14181f; --muted: #5d6675; --line: #e3e6eb; --soft: #f0f2f5;
+    --pos: #0f7b4f; --neg: #c0362c; --warn: #9a6400; --accent: #2f5bd3; --pos-bg: #e6f4ec; --neg-bg: #fbeaea; --warn-bg: #fdf3dc;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1216; --panel: #171b21; --ink: #e8ebf0; --muted: #98a1ae; --line: #2a3038; --soft: #1f242b;
+            --pos: #3fbf86; --neg: #ef6a5f; --warn: #e0a83a; --accent: #7b9cff; --pos-bg: #15302a; --neg-bg: #3a1d1c; --warn-bg: #3a2f15; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 18px 60px; }
+  header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 10px 16px; margin-bottom: 14px; }
+  h1 { font-size: 20px; margin: 0; letter-spacing: -0.01em; }
+  h2 { font-size: 15px; margin: 0 0 10px; }
+  .muted { color: var(--muted); }
+  .badge { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--soft); white-space: nowrap; }
+  .badge.pos { color: var(--pos); background: var(--pos-bg); border-color: transparent; }
+  .badge.neg { color: var(--neg); background: var(--neg-bg); border-color: transparent; }
+  .badge.warn { color: var(--warn); background: var(--warn-bg); border-color: transparent; }
+  nav { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin: 6px 0 18px; overflow-x: auto; }
+  nav button { background: none; border: 0; padding: 9px 12px; font: inherit; color: var(--muted); cursor: pointer; border-bottom: 2px solid transparent; white-space: nowrap; }
+  nav button.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  .alert { background: var(--warn-bg); border: 1px solid transparent; color: var(--ink); border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+  .alert b { color: var(--warn); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
+  .tile .k { font-size: 12px; color: var(--muted); }
+  .tile .v { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; }
+  .card h3 { margin: 0; font-size: 15px; }
+  .card .sub { margin: 2px 0 10px; color: var(--muted); font-size: 13px; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 12px 0; }
+  .stats .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .03em; }
+  .stats .v { font-weight: 650; font-variant-numeric: tabular-nums; }
+  .bar { height: 6px; background: var(--soft); border-radius: 99px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: var(--accent); }
+  details { margin-top: 10px; }
+  summary { cursor: pointer; color: var(--accent); font-size: 13px; }
+  details ul { margin: 8px 0 0; padding-left: 18px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  th, td { padding: 8px 8px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  th:first-child, td:first-child, th.l, td.l { text-align: left; }
+  tbody tr:hover { background: var(--soft); }
+  .tablewrap { overflow-x: auto; }
+  .pos { color: var(--pos); } .neg { color: var(--neg); }
+  .cushion { display: inline-flex; align-items: center; gap: 6px; }
+  .cushion .bar { width: 70px; }
+  .cushion .bar > i { background: var(--pos); }
+  .cushion.low .bar > i { background: var(--neg); }
+  .section { margin-bottom: 22px; }
+  .group { margin: 16px 0 6px; font-weight: 600; font-size: 13px; }
+  .empty { color: var(--muted); padding: 10px 0; }
+  select { font: inherit; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+  .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+  .health td:first-child { font-weight: 600; }
+  dl { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+  dt { font-weight: 600; } dd { margin: 0; color: var(--muted); }
+  svg.spark { display: block; width: 100%; height: 46px; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>AlphaPulse</h1>
+    <span id="mode" class="badge"></span>
+    <span class="muted" id="asof"></span>
+  </header>
+  <div id="attention"></div>
+  <nav id="tabs">
+    <button data-tab="overview" class="on">Overview</button>
+    <button data-tab="positions">Open positions</button>
+    <button data-tab="orders">Waiting orders</button>
+    <button data-tab="history">Closed trades</button>
+    <button data-tab="health">System health</button>
+    <button data-tab="glossary">How to read this</button>
+  </nav>
+  <main>
+    <section data-panel="overview">
+      <div class="tiles" id="tiles"></div>
+      <div class="section"><h2>Today</h2><div class="panel" id="today"></div></div>
+      <h2>Strategies</h2>
+      <div class="grid" id="cards"></div>
+    </section>
+    <section data-panel="positions" class="hidden"><div class="panel tablewrap" id="positions"></div></section>
+    <section data-panel="orders" class="hidden"><div class="panel tablewrap" id="orders"></div></section>
+    <section data-panel="history" class="hidden">
+      <div class="panel">
+        <div class="row"><h2 style="margin:0">Closed trades</h2>
+          <label class="muted">Strategy <select id="histFilter"><option value="">All</option></select></label></div>
+        <div class="tablewrap" id="history"></div>
+      </div>
+    </section>
+    <section data-panel="health" class="hidden"><div class="panel tablewrap" id="health"></div></section>
+    <section data-panel="glossary" class="hidden"><div class="panel" id="glossary"></div></section>
+  </main>
+</div>
+<script>
+(function () {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+  const rs = (x) => x == null ? "–" : "₹" + Number(x).toLocaleString("en-IN", {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const pct = (x, signed = true) => x == null ? "–" : (signed && x > 0 ? "+" : "") + Number(x).toFixed(1) + "%";
+  const cls = (x) => x == null ? "" : (x > 0 ? "pos" : x < 0 ? "neg" : "");
+  const day = (d) => d ? new Date(d + "T00:00:00").toLocaleDateString("en-GB", {day: "2-digit", month: "short"}) : "–";
+  const longDay = (d) => d ? new Date(d + "T00:00:00").toLocaleDateString("en-GB", {weekday: "short", day: "2-digit", month: "short", year: "numeric"}) : "–";
+  const realism = {"realistic": "pos", "partly realistic": "warn", "not realistic yet": "neg"};
+
+  document.querySelectorAll("#tabs button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll("#tabs button").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll("[data-panel]").forEach((p) => p.classList.toggle("hidden", p.dataset.panel !== b.dataset.tab));
+  }));
+
+  function spark(points) {
+    if (!points.length) return '<div class="muted" style="font-size:12px;height:46px;display:flex;align-items:center">No closed trades yet</div>';
+    const ys = [0].concat(points.map((p) => p.cum_net));
+    const lo = Math.min(...ys), hi = Math.max(...ys), span = (hi - lo) || 1, w = 300, h = 46, n = ys.length - 1 || 1;
+    const xy = ys.map((y, i) => [i / n * w, h - 4 - (y - lo) / span * (h - 8)]);
+    const zero = h - 4 - (0 - lo) / span * (h - 8);
+    const last = ys[ys.length - 1];
+    const color = last >= 0 ? "var(--pos)" : "var(--neg)";
+    return `<svg class="spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Cumulative net return ${pct(last)}">
+      <line x1="0" x2="${w}" y1="${zero}" y2="${zero}" stroke="var(--line)" stroke-dasharray="3 3"/>
+      <polyline fill="none" stroke="${color}" stroke-width="2" vector-effect="non-scaling-stroke" points="${xy.map((p) => p.join(",")).join(" ")}"/></svg>`;
+  }
+
+  function cushion(r) {
+    if (r.stop_gap_pct == null) return "–";
+    const w = Math.max(0, Math.min(100, r.stop_gap_pct / 15 * 100));
+    return `<span class="cushion${r.stop_gap_pct < 5 ? " low" : ""}"><span class="bar"><i style="width:${w}%"></i></span>${pct(r.stop_gap_pct, false)}</span>`;
+  }
+
+  function render(s) {
+    const paper = s.mode !== "live";
+    $("mode").textContent = paper ? "Paper test: no real money" : "Live";
+    $("mode").className = "badge " + (paper ? "warn" : "pos");
+    $("asof").textContent = `Data for ${longDay(s.as_of)} · updated ${new Date(s.generated_at).toLocaleString("en-IN", {timeZone: "Asia/Kolkata", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit"})} IST`;
+
+    const problems = s.health.filter((h) => !h.ok);
+    if (problems.length || s.warnings.length) {
+      $("attention").innerHTML = `<div class="alert"><b>Needs attention</b><ul style="margin:6px 0 0;padding-left:18px">` +
+        problems.map((h) => `<li>${esc(h.job)}: ${esc(h.detail)}</li>`).join("") + s.warnings.map((w) => `<li>${esc(w)}</li>`).join("") + "</ul></div>";
+    }
+
+    const sm = s.summary;
+    const allClosed = s.strategies.reduce((a, x) => a + x.stats.closed, 0);
+    const tiles = [
+      ["Holding now", sm.open, "stocks across all strategies"],
+      ["Closed trades", sm.closed, "since the 9 Nov reset"],
+      ["Won", allClosed ? `${sm.wins} of ${sm.closed}` : "–", allClosed ? pct(100 * sm.wins / sm.closed, false) + " win rate" : "no closed trades yet"],
+      ["Average per closed trade", pct(sm.avg_net), `after ${s.friction_pct}% costs`],
+    ];
+    $("tiles").innerHTML = tiles.map(([k, v, sub]) => `<div class="panel tile"><div class="k">${esc(k)}</div><div class="v ${k.startsWith("Average") ? cls(sm.avg_net) : ""}">${esc(v)}</div><div class="muted" style="font-size:12px">${esc(sub)}</div></div>`).join("");
+
+    // Today
+    const lines = [];
+    s.strategies.forEach((st) => {
+      (st.last_session.filled || []).forEach((f) => lines.push(`<li><span class="badge pos">Bought</span> <b>${esc(f.symbol)}</b> at ${rs(f.price)} · ${esc(st.name)}</li>`));
+      st.closed.filter((c) => c.exit_date === s.as_of).forEach((c) => lines.push(`<li><span class="badge ${c.net_pct >= 0 ? "pos" : "neg"}">Sold</span> <b>${esc(c.symbol)}</b> ${pct(c.net_pct)} after costs · ${esc(c.exit_reason)} · ${esc(st.name)}</li>`));
+    });
+    const missed = s.strategies.reduce((a, st) => a + (st.last_session.expired || []).length, 0);
+    if (missed) lines.push(`<li><span class="badge">Not triggered</span> ${missed} waiting buy order${missed > 1 ? "s" : ""}: the price stayed below the buy level.</li>`);
+    $("today").innerHTML = lines.length ? `<ul style="margin:0;padding-left:0;list-style:none;display:grid;gap:6px">${lines.join("")}</ul>` : '<div class="empty">No buys or sells today.</div>';
+
+    // Strategy cards
+    $("cards").innerHTML = s.strategies.map((st) => {
+      const t = st.stats, v = st.verdict;
+      const pf = t.pf_closed_no_losses ? "no losses" : (t.pf_closed == null ? "–" : t.pf_closed.toFixed(2));
+      return `<div class="panel card"${st.active === false ? ' style="opacity:.72"' : ""}>
+        <div class="row" style="margin:0"><h3>${esc(st.name)}</h3>${st.active === false ? '<span class="badge neg">Switched off</span>' : `<span class="badge">${esc(st.role)}</span>`}</div>
+        <div class="sub">${esc(st.variant)} · ${esc(st.tagline)}</div>
+        ${spark(st.equity)}
+        <div class="stats">
+          <div><div class="k">Closed</div><div class="v">${t.closed}</div></div>
+          <div><div class="k">Won</div><div class="v">${t.closed ? t.wins : "–"}</div></div>
+          <div><div class="k">Avg net</div><div class="v ${cls(t.avg_net)}">${pct(t.avg_net)}</div></div>
+          <div><div class="k">Profit factor</div><div class="v">${pf}</div></div>
+        </div>
+        <div class="row" style="margin:0 0 4px;font-size:12px"><span>${esc(v.label)}</span><span class="muted">${t.open} open${t.open_avg != null ? ", avg " + pct(t.open_avg) : ""}</span></div>
+        <div class="bar"><i style="width:${Math.min(100, 100 * v.have / v.needed)}%"></i></div>
+        <div style="margin-top:10px;font-size:13px">Paper fills: <span class="badge ${realism[st.fills.level] || ""}">${esc(st.fills.level)}</span></div>
+        ${st.active === false ? '<div class="muted" style="font-size:12px;margin-top:6px">No new trades. Positions it already holds are managed until their normal exit.</div>' : ""}
+        <details><summary>How it works</summary><ul>${st.rules.map((r) => `<li>${esc(r)}</li>`).join("")}
+          <li><b>Entry price:</b> ${esc(st.fills.entry)}</li><li><b>Exit price:</b> ${esc(st.fills.exit)}</li></ul></details>
+      </div>`;
+    }).join("");
+
+    // Positions
+    const posBooks = s.strategies.filter((st) => st.open.length);
+    $("positions").innerHTML = posBooks.length ? posBooks.map((st) => `<div class="group">${esc(st.name)} <span class="muted">(${esc(st.variant)})</span></div>
+      <table><thead><tr><th>Stock</th><th>Bought</th><th>Entry</th><th>Last price</th><th>P&amp;L</th><th>Best so far</th><th>Stop-loss</th><th title="How far the price can fall before the stop-loss sells">Room to stop</th><th>Days</th></tr></thead><tbody>` +
+      st.open.map((r) => `<tr><td><b>${esc(r.symbol)}</b></td><td>${day(r.entry_date)}</td><td>${rs(r.entry_price)}</td>
+        <td>${r.price == null ? '<span class="muted">tomorrow</span>' : rs(r.price) + ` <span class="muted">${day(r.price_date)}</span>`}</td>
+        <td class="${cls(r.pnl_pct)}">${pct(r.pnl_pct)}</td><td>${pct(r.peak_pct)}</td>
+        <td>${rs(r.stop)}${r.stop_vs_entry_pct != null && r.stop_vs_entry_pct > 0 ? ' <span class="badge pos">locks profit</span>' : ""}</td>
+        <td>${cushion(r)}</td><td>${r.days_held == null ? "–" : r.days_held}</td></tr>`).join("") + "</tbody></table>").join("")
+      : '<div class="empty">Nothing open.</div>';
+
+    // Orders
+    const ordBooks = s.strategies.filter((st) => st.orders.length);
+    $("orders").innerHTML = ordBooks.length ? `<p class="muted" style="margin-top:0">Stop-limit buy orders for the next session. They fill only if the price rises to the buy level, and never above the maximum price. Orders more than 10% away rarely fill.</p>` +
+      ordBooks.map((st) => `<div class="group">${esc(st.name)} <span class="muted">(${esc(st.variant)}) · for ${day(st.orders[0].order_date)}</span></div>
+      <table><thead><tr><th>Stock</th><th>Buy above</th><th>Pay at most</th><th>Last close</th><th>Distance</th><th>Stop-loss</th><th>Quantity</th></tr></thead><tbody>` +
+      st.orders.map((o) => `<tr${o.far ? ' class="muted"' : ""}><td><b>${esc(o.symbol)}</b>${o.far ? ' <span class="badge">far</span>' : ""}</td><td>${rs(o.trigger)}</td><td>${rs(o.limit)}</td>
+        <td>${rs(o.last_close)}</td><td>${o.distance_pct == null ? "–" : pct(o.distance_pct, false) + " above"}</td><td>${rs(o.stop)}</td><td>${o.quantity == null ? "–" : o.quantity}</td></tr>`).join("") + "</tbody></table>").join("")
+      : '<div class="empty">No orders waiting.</div>';
+
+    // History
+    const sel = $("histFilter");
+    s.strategies.filter((st) => st.closed.length).forEach((st) => { const o = document.createElement("option"); o.value = st.key; o.textContent = `${st.name} (${st.variant})`; sel.appendChild(o); });
+    const drawHistory = () => {
+      const rows = s.strategies.filter((st) => !sel.value || st.key === sel.value).flatMap((st) => st.closed.map((c) => Object.assign({book: st.name + " (" + st.variant + ")"}, c)))
+        .sort((a, b) => (b.exit_date || "").localeCompare(a.exit_date || ""));
+      $("history").innerHTML = rows.length ? `<table><thead><tr><th>Stock</th><th class="l">Strategy</th><th>Bought</th><th>Sold</th><th>Entry</th><th>Exit</th><th>Result</th><th>After costs</th><th>Days</th><th class="l">Why it sold</th></tr></thead><tbody>` +
+        rows.map((c) => `<tr><td><b>${esc(c.symbol)}</b></td><td class="l muted">${esc(c.book)}</td><td>${day(c.entry_date)}</td><td>${day(c.exit_date)}</td><td>${rs(c.entry_price)}</td><td>${rs(c.exit_price)}</td>
+          <td class="${cls(c.pnl_pct)}">${pct(c.pnl_pct)}</td><td class="${cls(c.net_pct)}">${pct(c.net_pct)}</td><td>${c.days_held == null ? "–" : c.days_held}</td><td class="l">${esc(c.exit_reason)}</td></tr>`).join("") + "</tbody></table>"
+        : '<div class="empty">No closed trades yet.</div>';
+    };
+    sel.addEventListener("change", drawHistory);
+    drawHistory();
+
+    // Health
+    $("health").innerHTML = `<table class="health"><thead><tr><th>Job</th><th>Last run</th><th>Session covered</th><th>Status</th><th class="l">Detail</th></tr></thead><tbody>` +
+      s.health.map((h) => `<tr><td>${esc(h.job)}</td><td>${esc(h.last_run || "–")}</td><td>${day(h.session)}</td><td><span class="badge ${h.ok ? "pos" : "neg"}">${h.ok ? "OK" : "Problem"}</span></td><td class="l">${esc(h.detail)}</td></tr>`).join("") + "</tbody></table>";
+
+    $("glossary").innerHTML = `<dl>
+      <dt>Paper test</dt><dd>The system records what it would have bought and sold. No broker order is placed and no money moves.</dd>
+      <dt>Buy above / pay at most</dt><dd>A stop-limit order: it becomes a buy only when the price reaches the buy level, and never pays more than the maximum.</dd>
+      <dt>Stop-loss</dt><dd>If a day closes below this price, the position is sold at the next open. It starts about 12% below entry and is raised as the price rises; when it is above the entry price it locks in profit.</dd>
+      <dt>Room to stop</dt><dd>How far the price can fall from the last price before the stop-loss sells.</dd>
+      <dt>After costs</dt><dd>Result minus ${s.friction_pct}% for brokerage, taxes and slippage on the round trip.</dd>
+      <dt>Profit factor</dt><dd>Total gains divided by total losses on closed trades. Above 1 makes money; the target is about 2.</dd>
+      <dt>Verdict</dt><dd>Fixed in advance: no strategy is judged good or bad before ${"20"} closed trades (40 for the Old-IPO test). Until then the numbers are mostly luck.</dd>
+      <dt>Paper fills</dt><dd><b>Realistic</b>: real opening quotes or 1-minute prices with the measured spread. <b>Partly</b>: modelled from daily prices. <b>Not realistic yet</b>: the scanner's own price, or the close instead of the next open.</dd>
+    </dl>`;
+  }
+
+  fetch("data.json", {cache: "no-store"}).then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); }).then(render)
+    .catch((e) => { $("attention").innerHTML = `<div class="alert"><b>Could not load data.json</b> (${esc(e.message)}). The evening export may not have run yet.</div>`; });
+})();
+</script>
+</body>
+</html>

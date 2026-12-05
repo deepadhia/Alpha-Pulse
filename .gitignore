@@ -290,3 +290,9 @@ reports/2026-11-07/*.csv
 
 # max-history research inputs (build_panel_ipo_universe.py output, regenerable)
 data_panel*/
+
+# Dashboard snapshot (built by dashboard_export.py in CI; holds trade data)
+dashboard/data.json
+
+# Dashboard application shell is source; generated trade data stays ignored.
+!dashboard/index.html

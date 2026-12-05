@@ -64,7 +64,36 @@ def strip_html_tags(text: str) -> str:
     """Strip HTML tags for fallback plain-text dispatch."""
     return re.sub(r'<[^>]+>', '', text)
 
-def send_telegram_msg(msg: str, bot_token: Optional[str] = None, chat_id: Optional[str] = None, disable_notification: bool = False, logger_inst=None) -> bool:
+# --- Telegram mode -------------------------------------------------------------------------------------------------------
+# TELEGRAM_MODE (GitHub repository variable, passed to every job that sends):
+#   live  (default) every message is sent, exactly as before.
+#   paper only the evening report (priority="report") and problems (priority="problem", or any message whose first lines
+#         say PAUSED / FAILED / ERROR / STALE / PROBLEM / CRITICAL) are sent; routine cards are held, since the dashboard shows them.
+#   off   only problems are sent.
+# A held message counts as delivered (returns True), so jobs do not retry or fail because of the mode.
+TELEGRAM_MODES = ("live", "paper", "off")
+_PROBLEM_WORDS = ("PAUSED", "FAILED", "FAILURE", "ERROR", "STALE", "PROBLEM", "CRITICAL", "NOT SENT", "MISSING")
+
+
+def telegram_mode() -> str:
+    mode = (os.getenv("TELEGRAM_MODE") or "live").strip().lower()
+    return mode if mode in TELEGRAM_MODES else "live"
+
+
+def looks_like_problem(msg: str) -> bool:
+    head = strip_html_tags(msg or "")[:300].upper()
+    return any(w in head for w in _PROBLEM_WORDS)
+
+
+def telegram_mode_allows(msg: str, priority: str = "routine") -> bool:
+    mode = telegram_mode()
+    if mode == "live" or priority == "problem" or looks_like_problem(msg):
+        return True
+    return mode == "paper" and priority == "report"
+
+
+def send_telegram_msg(msg: str, bot_token: Optional[str] = None, chat_id: Optional[str] = None, disable_notification: bool = False, logger_inst=None,
+                      priority: str = "routine") -> bool:
     """
     Robust institutional Telegram dispatcher with:
     - Automatic length chunking (<=4000 chars)
@@ -80,6 +109,10 @@ def send_telegram_msg(msg: str, bot_token: Optional[str] = None, chat_id: Option
         or "unittest" in sys.modules
     ):
         log.info("[Telegram Suppressed] Testing/stress regression environment active — dispatch bypassed.")
+        return True
+
+    if not telegram_mode_allows(msg, priority):
+        log.info(f"[Telegram held] TELEGRAM_MODE={telegram_mode()} holds {priority} messages (the dashboard and the evening report carry them).")
         return True
 
     token = bot_token or os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN")

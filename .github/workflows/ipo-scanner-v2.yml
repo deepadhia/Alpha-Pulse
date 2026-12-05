@@ -112,6 +112,8 @@ jobs:
       - name: Debug environment variables
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           IPO_YEARS_BACK: ${{ secrets.IPO_YEARS_BACK }}
@@ -168,6 +170,8 @@ jobs:
       - name: Run Consolidation-Based Scanner
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
+          STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           UPSTOX_ACCESS_TOKEN: ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           IPO_YEARS_BACK: ${{ secrets.IPO_YEARS_BACK }}

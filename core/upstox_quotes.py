@@ -35,7 +35,11 @@ def normalise_quote(q: dict) -> dict:
         "bid_qty": float(buys[0].get("quantity") or 0.0) if buys else None, "ask_qty": float(sells[0].get("quantity") or 0.0) if sells else None,
         "volume": float(q.get("volume") or 0.0),
         "upper_circuit": q.get("upper_circuit_limit"), "lower_circuit": q.get("lower_circuit_limit"),
-        "ts": q.get("timestamp"),
+        "ts": q.get("timestamp"),                    # when the snapshot was taken (stamped even on a closed day: verified 2026-12-05, a Saturday)
+        "last_trade_ts": q.get("last_trade_time"),   # epoch ms of the last trade: proves which session the book belongs to
+        # the visible book (up to 5 levels, best first): [(price, quantity)], used to price an order larger than the best level (core.s3_open_exec)
+        "bids": [(float(x["price"]), float(x.get("quantity") or 0.0)) for x in buys],
+        "asks": [(float(x["price"]), float(x.get("quantity") or 0.0)) for x in sells],
     }
 
 

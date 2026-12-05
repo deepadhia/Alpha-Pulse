@@ -51,8 +51,9 @@ class TestMessage(unittest.TestCase):
         m = self.build(rows=[pos_row("XYZ", alert=True, last_close=95.0, trailing=98.0), pos_row("OK1")])
         self.assertEqual(m["n_alerts"], 1)
         self.assertEqual(m["n_open"], 2)
-        self.assertIn("STOP ALERT", m["text"])
+        self.assertIn("STOP FIRED", m["text"])
         self.assertIn("Paper action: exit at the next open", m["text"])
+        self.assertIn("sold automatically at the next open", m["text"])
         self.assertNotIn("python s3_paper.py", m["text"])
         self.assertIn("OPEN POSITIONS", m["text"])
 
@@ -81,7 +82,7 @@ class TestMessage(unittest.TestCase):
                                                                                 exit_reason="Stop Loss (EOD alert)", pnl_pct=-11.0)])
         self.assertIn("CANNOT EVALUATE", m["text"])
         self.assertIn("A&lt;B", m["text"])
-        self.assertIn("ENGINE SAYS EXITED", m["text"])
+        self.assertIn("STOP FIRED, SALE NOT SETTLED YET", m["text"])
         self.assertTrue(m["actionable"])
 
     def test_cache_telemetry_warnings_suppressed_from_message(self):

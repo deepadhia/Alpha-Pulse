@@ -73,6 +73,7 @@ jobs:
       - name: Validate environment
         env:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
           TELEGRAM_CHAT_ID:   ${{ secrets.TELEGRAM_CHAT_ID }}
           MONGO_URI:          ${{ secrets.MONGO_URI }}
         run: |
@@ -101,6 +102,7 @@ jobs:
         env:
           MONGO_URI:            ${{ secrets.MONGO_URI }}
           TELEGRAM_BOT_TOKEN:   ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
           TELEGRAM_CHAT_ID:     ${{ secrets.TELEGRAM_CHAT_ID }}
           UPSTOX_ACCESS_TOKEN:  ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           PYTHONIOENCODING:     utf-8
@@ -115,6 +117,7 @@ jobs:
         env:
           MONGO_URI:            ${{ secrets.MONGO_URI }}
           TELEGRAM_BOT_TOKEN:   ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
           TELEGRAM_CHAT_ID:     ${{ secrets.TELEGRAM_CHAT_ID }}
           UPSTOX_ACCESS_TOKEN:  ${{ secrets.UPSTOX_ACCESS_TOKEN }}
           PYTHONIOENCODING:     utf-8
