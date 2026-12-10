@@ -326,6 +326,8 @@ class TestStore(unittest.TestCase):
 S3_RULES_FINGERPRINT_V1 = "73c19964dde3"
 # 1.1.0 (2026-12-05) changed the EXECUTION only (real open-time book, measured spread, automatic sales): the rules and their fingerprint are unchanged.
 S3_RULES_FINGERPRINT_V1_1 = S3_RULES_FINGERPRINT_V1
+# 1.2.0 (2026-12-10) changed the SALE convention only (next official open, decided on the official close): rules and fingerprint unchanged again.
+S3_RULES_FINGERPRINT_V1_2 = S3_RULES_FINGERPRINT_V1
 
 
 class TestVersioning(unittest.TestCase):
@@ -336,8 +338,8 @@ class TestVersioning(unittest.TestCase):
             return fh.read()
 
     def test_rules_fingerprint_is_registered_for_the_current_version(self):
-        self.assertEqual(S3_PAPER_VERSION, "1.1.0")
-        self.assertEqual(paper_rules_fingerprint(), S3_RULES_FINGERPRINT_V1_1)
+        self.assertEqual(S3_PAPER_VERSION, "1.2.0")
+        self.assertEqual(paper_rules_fingerprint(), S3_RULES_FINGERPRINT_V1_2)
         self.assertIn(S3_PAPER_VERSION, S3_PAPER_COHORT)
 
     def test_documents_carry_the_version(self):

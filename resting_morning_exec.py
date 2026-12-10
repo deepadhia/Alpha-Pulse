@@ -64,7 +64,7 @@ def main(argv=None):
 
 
 def _run_s3(now_ist, dry_run: bool):
-    """The Old-IPO (S3) paper book at the same open: buys and stop sales against the real book (core/s3_open_exec.py).  Returns an error text or None.
+    """The Old-IPO (S3) paper book at the same open: buys against the real book (core/s3_open_exec.py; S3 sales are the next official open, recorded by the evening job).  Returns an error text or None.
     Reported in the evening S3 message (no Telegram here); a heartbeat goes to system_audits S3_MORNING_EXEC."""
     try:
         from core import s3_open_exec as S3O
@@ -80,7 +80,7 @@ def _run_s3(now_ist, dry_run: bool):
         from db import system_audits_col
         system_audits_col.update_one({"audit_id": f"s3_morning_{r['day']}"},
                                      {"$set": dict(audit_type="S3_MORNING_EXEC", date=r["day"], timestamp=datetime.now(timezone.utc), triggered_by="resting_morning_exec.py",
-                                                   n_filled=len(r["filled"]), n_expired=len(r["expired"]), n_sold=len(r["sold"]), n_deferred=len(r["deferred"]),
+                                                   n_filled=len(r["filled"]), n_expired=len(r["expired"]),
                                                    n_left=len(r["left"]), quotes=r.get("quotes", 0), run_time_ist=now_ist.strftime("%H:%M:%S"))}, upsert=True)
     return None
 

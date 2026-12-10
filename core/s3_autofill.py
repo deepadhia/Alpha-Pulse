@@ -30,7 +30,12 @@ from core import s3_store
 # 3.0.0 (2026-12-05) = real bid / ask: at 09:15 IST resting_morning_exec.py also settles S3 (core/s3_open_exec.py): gap-up buys and stop sales
 # against the real visible book (walked level by level; stale quotes refused); every quote is audited, so a buy that crosses its trigger later in
 # the day is priced with that morning's MEASURED spread of the same stock.  The models above remain only as fallbacks when no fresh quote was taken.
-EXEC_VERSION = "3.0.0"
+# 4.0.0 (2026-12-10) = SALES ONLY: a sale is recorded at the next session's OFFICIAL open and nothing else (no real-bid walk, no modelled spread, no
+# lower-circuit deferral).  The stop decision comes from the official daily close: the evening job's same-day bar is built from the last 30-minute
+# candle, whose close differs from the official one by up to 1% (SUNSHINE 8 Dec 607.50 vs 601.45), so it only raises a provisional alert and the sale
+# is recorded the following evening, once the official close of the decision day is in the data.  Entries are unchanged from 3.0.0.
+EXEC_VERSION = "4.0.0"
+SALE_MODEL = "official_next_open"
 
 AUTO_FILL_SLIP_PCT = 0.3                      # same slippage as the replay (setup3_signal slip_pct default)
 SESSION_OPEN_UTC = timedelta(hours=3, minutes=45)   # 09:15 IST
@@ -210,38 +215,14 @@ def _last_bar_day(df: Optional[pd.DataFrame]):
     return d.max().normalize()
 
 
-def mark_pending_exits(positions_col, rows: List[dict], candles: Dict[str, pd.DataFrame], apply: bool = True) -> List[str]:
-    """
-    A holding whose close-based stop fired on its last session (engine row OPEN with alert=True) is to be sold at the next open: store
-    exit_pending = dict(decision_day, decision_close, trailing, reason, deferred_days 0) so the 09:15 job (core/s3_open_exec.py) sells it at the real
-    bid.  An existing exit_pending is never overwritten (the morning job owns its deferral count).
-    """
-    out = []
-    for r in rows:
-        if r.get("error") or r.get("status") != "OPEN" or not r.get("alert"):
-            continue
-        sym = r["symbol"]
-        pos = positions_col.find_one({"symbol": sym, "status": "OPEN"})
-        if pos is None or pos.get("exit_pending"):
-            continue
-        dd = _last_bar_day(candles.get(sym))
-        if dd is None:
-            continue
-        pend = dict(decision_day=s3_store.to_utc_midnight(dd), decision_close=float(r.get("last_close") or 0.0) or None,
-                    trailing=float(r.get("trailing") or 0.0) or None, reason="Stop Loss", deferred_days=0)
-        if apply:
-            positions_col.update_one({"symbol": sym, "status": "OPEN"}, {"$set": {"exit_pending": pend}})
-        out.append(f"{sym}: stop fired on the {dd.date()} close; to be sold at the next open")
-    return out
-
-
 def autoclose(positions_col, rows: List[dict], candles: Dict[str, pd.DataFrame], apply: bool = True) -> dict:
     """
-    Record the sale of every OPEN position the engine reports as EXITED (its close-based stop fired; the sale is at the next open).
-    Priced with core.resting_exec.settle_exit_from_daily: that session's open less the modelled spread; a lower-circuit lock defers the sale to
-    the next session with data.  Returns dict(sold, deferred, waiting) of human-readable strings; with apply=False nothing is written.
+    Record the sale of every OPEN position the engine reports as EXITED (its close-based stop fired on an OFFICIAL daily close; the sale is at the next
+    open).  The price is that session's official open and nothing else: no spread, no order-book walk, no deferral (exec version 4.0.0).  The engine only
+    reports EXITED once the sale session's bar exists, so a stop that rests on the evening's provisional 30-minute close is confirmed or dropped the
+    next evening, when the official close of the decision day has replaced it.  Returns dict(sold, deferred, waiting) of human-readable strings
+    (deferred stays empty: kept so callers need no change); with apply=False nothing is written.
     """
-    from core import resting_exec as X
     out = dict(sold=[], deferred=[], waiting=[])
     for r in rows:
         if r.get("error") or r.get("status") != "EXITED":
@@ -251,38 +232,20 @@ def autoclose(positions_col, rows: List[dict], candles: Dict[str, pd.DataFrame],
         if pos is None:
             continue
         df = candles.get(sym)
-        pend = pos.get("exit_pending") or {}
         first = pd.Timestamp(r["exit_date"])
         first = first.tz_localize(None) if first.tzinfo else first
-        n_morning = int(pend.get("deferred_days") or 0)
         sale_days = _bars_from(df, first)
-        # the 09:15 job saw a lower-circuit book on the first n sale sessions: the sale cannot be on any of them
-        sale_days = [d for d in sale_days if d > first.normalize()][n_morning - 1:] if n_morning else sale_days
         if not sale_days:
             out["waiting"].append(f"{sym}: no session data for the sale on {str(r['exit_date'])[:10]} yet")
             continue
+        day = sale_days[0]
+        price = float(_bar_on(df, day)["OPEN"])
         qty = float(pos.get("quantity") or 1)
-        deferred = []
-        sold = False
-        for day in sale_days:
-            bar = _bar_on(df, day)
-            tier = X.tier_half_spread_bps(df, len(_before(df, day)), bar["OPEN"], qty * bar["OPEN"])
-            dec = X.settle_exit_from_daily(bar, _prev_close(df, day), tier)
-            if dec["action"] == "DEFER":
-                deferred.append(str(day.date()))
-                continue
-            if dec["action"] != "SELL":
-                break
-            if apply:
-                s3_store.close_position(positions_col, sym, day, dec["price"], str(r.get("exit_reason") or "stop"))
-                positions_col.update_one({"symbol": sym, "entry_date": pos["entry_date"], "status": "CLOSED"}, {"$set": dict(exit_model=dec["model"], exit_half_spread_bps=dec.get("half_spread_bps"),
-                                                                            exit_price_engine=r.get("exit_price"), exit_deferred_days=n_morning + len(deferred),
-                                                                            exit_exec_version=EXEC_VERSION, exit_pending=None,
-                                                                            exit_reason_detail="no fresh open-time quote: next open less the modelled spread")})
-            pnl = (dec["price"] / float(pos["entry_price"]) - 1.0) * 100.0
-            out["sold"].append(f"{sym}: SELL {int(qty)} @ {dec['price']:.2f} on {day.date()} ({r.get('exit_reason')}; P&L {pnl:+.1f}%)")
-            sold = True
-            break
-        if not sold and deferred:
-            out["deferred"].append(f"{sym}: lower-circuit lock on {', '.join(deferred)}; the sale waits for the next session")
+        if apply:
+            s3_store.close_position(positions_col, sym, day, price, str(r.get("exit_reason") or "stop"))
+            positions_col.update_one({"symbol": sym, "entry_date": pos["entry_date"], "status": "CLOSED"}, {"$set": dict(
+                exit_model=SALE_MODEL, exit_price_engine=r.get("exit_price"), exit_exec_version=EXEC_VERSION, exit_pending=None,
+                exit_reason_detail="official next-session open, no spread or order-book model")})
+        pnl = (price / float(pos["entry_price"]) - 1.0) * 100.0
+        out["sold"].append(f"{sym}: SELL {int(qty)} @ {price:.2f} on {day.date()} ({r.get('exit_reason')}; P&L {pnl:+.1f}%)")
     return out

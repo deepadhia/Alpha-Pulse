@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Old-IPO (S3) paper book at the open: buys and stop sales against the real bid / ask book (core/s3_open_exec.py, 2026-12-05)."""
+"""Old-IPO (S3) paper book at the open: buys against the real ask book (core/s3_open_exec.py, 2026-12-05; sales left it on 2026-12-10)."""
 
 import unittest
 from datetime import date, datetime, timedelta, timezone
@@ -83,7 +83,7 @@ class TestBuys(unittest.TestCase):
         p = self.pos.docs[0]
         self.assertEqual(p["entry_price"], 101.1)
         self.assertEqual(p["fill_model"], S.OPEN_FILL_MODEL)
-        self.assertEqual(p["exec_version"], "3.0.0")
+        self.assertEqual(p["exec_version"], "4.0.0")
         self.assertAlmostEqual(p["fill_half_spread_bps"], (101.1 - 100.9) / (202.0) * 1e4)
         self.assertEqual(self.orders.docs[0]["status"], "FILLED")
         self.assertEqual(len(rep["filled"]), 1)
@@ -145,102 +145,17 @@ class TestBuys(unittest.TestCase):
         self.assertIn("real ask at the open", m["filled"][0])
 
 
-class TestSales(unittest.TestCase):
-    def setUp(self):
-        self.pos = FakeCol()
-        # stop fired on Friday 4 Dec's close: the sale belongs to Monday's open
-        self.pos.docs.append(dict(symbol="AAA", status="OPEN", entry_price=100.0, quantity=50, entry_date=datetime(2026, 11, 20, tzinfo=UTC),
-                                  exit_pending=dict(decision_day=datetime(2026, 12, 4, tzinfo=UTC), decision_close=91.0, reason="Stop Loss",
-                                                    deferred_days=0)))
+class TestSalesAreNotDoneAtTheOpen(unittest.TestCase):
+    """Exec version 4.0.0: a stop sale is the next official open recorded by the evening job (core/s3_autofill.autoclose); the 09:15 job only buys."""
 
-    def run_(self, q, now=NOW):
-        return S.run_morning(FakeCol(), self.pos, {"AAA": q}, now, trading, exec_version=af.EXEC_VERSION)
-
-    def test_sale_at_the_real_bid(self):
-        rep = self.run_(quote(open_=90.0, bid=89.9, ask=90.1, bids=[(89.9, 30), (89.8, 100)]))
-        p = self.pos.docs[0]
-        self.assertEqual(p["status"], "CLOSED")
-        self.assertAlmostEqual(p["exit_price"], round((30 * 89.9 + 20 * 89.8) / 50, 2))
-        self.assertEqual(p["exit_model"], S.OPEN_SALE_MODEL)
-        self.assertEqual(p["exit_price_engine"], 91.0)
-        self.assertIsNone(p["exit_pending"])
-        self.assertAlmostEqual(p["pnl_pct"], (p["exit_price"] / 100.0 - 1) * 100)
-        self.assertIn("real bid", rep["sold"][0])
-        self.assertIn("real bid at the open", S.morning_records(self.pos, MON)["sold"][0])
-
-    def test_lower_circuit_defers_to_the_next_session(self):
-        rep = self.run_(quote(open_=86.45, ltp=86.45, bid=None, ask=86.45, bids=[], lc=86.45))
-        p = self.pos.docs[0]
-        self.assertEqual(p["status"], "OPEN")
-        self.assertEqual(p["exit_pending"]["deferred_days"], 1)
-        self.assertEqual(len(rep["deferred"]), 1)
-        self.assertEqual(S.sale_target(p["exit_pending"], trading), date(2026, 12, 8))
-        rep = self.run_(quote(open_=86.45, ltp=86.45, bid=None, ask=86.45, bids=[], lc=86.45))   # a second start the same morning
-        self.assertEqual(self.pos.docs[0]["exit_pending"]["deferred_days"], 1)
-        tue = str(int(pd.Timestamp("2026-12-08 09:15:30", tz="Asia/Kolkata").timestamp() * 1000))
-        rep = self.run_(quote(open_=85.0, bid=84.9, ask=85.1, ts="2026-12-08T09:15:40+05:30", lt=tue), now=datetime(2026, 12, 8, 9, 16, tzinfo=IST))
-        p = self.pos.docs[0]
-        self.assertEqual(p["status"], "CLOSED")
-        self.assertEqual(p["exit_deferred_days"], 1)
-
-    def test_not_due_yet_is_not_sold(self):
-        self.pos.docs[0]["exit_pending"]["decision_day"] = datetime(2026, 12, 7, tzinfo=UTC)     # fired on Monday's close: sold Tuesday
-        rep = self.run_(quote(open_=90.0, bid=89.9, ask=90.1))
-        self.assertEqual(self.pos.docs[0]["status"], "OPEN")
-        self.assertEqual(rep["sold"], [])
-
-    def test_stale_quote_leaves_the_sale_for_the_evening(self):
-        rep = self.run_(quote(open_=90.0, bid=89.9, ask=90.1, ts="2026-12-04T15:29:00+05:30"))
-        self.assertEqual(self.pos.docs[0]["status"], "OPEN")
-        self.assertIn("not taken today", rep["left"][0])
-
-
-def frame(rows):
-    return pd.DataFrame([dict(DATE=pd.Timestamp(d), OPEN=o, HIGH=h, LOW=l, CLOSE=c, VOLUME=10000) for d, o, h, l, c in rows])
-
-
-class TestEveningHandOff(unittest.TestCase):
-    """The evening job marks the 09:15 sale, and falls back to the modelled open only when the morning sold nothing."""
-
-    def setUp(self):
-        self.pos = FakeCol()
-        self.pos.docs.append(dict(symbol="AAA", status="OPEN", entry_price=100.0, quantity=50, entry_date=datetime(2026, 11, 20, tzinfo=UTC)))
-        days = pd.bdate_range(end="2026-12-04", periods=30)
-        self.rows = [(str(d.date()), 95.0, 96.0, 94.0, 95.0) for d in days[:-1]] + [("2026-12-04", 93.0, 93.5, 90.5, 91.0)]
-
-    def test_alert_marks_the_pending_sale_once(self):
-        r = dict(symbol="AAA", status="OPEN", alert=True, last_close=91.0, trailing=92.0)
-        out = af.mark_pending_exits(self.pos, [r], {"AAA": frame(self.rows)})
-        pend = self.pos.docs[0]["exit_pending"]
-        self.assertEqual(pend["decision_day"], datetime(2026, 12, 4, tzinfo=UTC))
-        self.assertEqual(pend["decision_close"], 91.0)
-        self.assertEqual(S.sale_target(pend, trading), MON)
-        self.assertEqual(len(out), 1)
-        self.pos.docs[0]["exit_pending"]["deferred_days"] = 1
-        af.mark_pending_exits(self.pos, [r], {"AAA": frame(self.rows)})
-        self.assertEqual(self.pos.docs[0]["exit_pending"]["deferred_days"], 1)     # never overwritten
-
-    def test_no_alert_no_mark_and_dry_run(self):
-        af.mark_pending_exits(self.pos, [dict(symbol="AAA", status="OPEN", alert=False)], {"AAA": frame(self.rows)})
-        self.assertNotIn("exit_pending", self.pos.docs[0])
-        af.mark_pending_exits(self.pos, [dict(symbol="AAA", status="OPEN", alert=True, last_close=91.0)], {"AAA": frame(self.rows)}, apply=False)
-        self.assertNotIn("exit_pending", self.pos.docs[0])
-
-    def test_fallback_respects_a_morning_deferral(self):
-        # morning of Mon 7 Dec saw a lower circuit (deferred 1); the evening fallback must not sell at Monday's open
-        self.pos.docs[0]["exit_pending"] = dict(decision_day=datetime(2026, 12, 4, tzinfo=UTC), decision_close=91.0, deferred_days=1)
-        r = dict(symbol="AAA", status="EXITED", exit_date=pd.Timestamp("2026-12-07"), exit_price=88.0, exit_reason="Stop Loss")
-        c = {"AAA": frame(self.rows + [("2026-12-07", 88.0, 90.0, 86.5, 89.0)])}
-        out = af.autoclose(self.pos, [r], c)
-        self.assertEqual(self.pos.docs[0]["status"], "OPEN")
-        self.assertEqual(len(out["waiting"]), 1)
-        c = {"AAA": frame(self.rows + [("2026-12-07", 88.0, 90.0, 86.5, 89.0), ("2026-12-08", 87.0, 88.0, 86.0, 87.5)])}
-        af.autoclose(self.pos, [r], c)
-        p = self.pos.docs[0]
-        self.assertEqual(p["status"], "CLOSED")
-        self.assertEqual(str(pd.Timestamp(p["exit_date"]).date()), "2026-12-08")
-        self.assertEqual(p["exit_deferred_days"], 1)
-        self.assertIsNone(p["exit_pending"])
+    def test_an_old_pending_sale_is_not_touched_by_the_morning_job(self):
+        pos = FakeCol()
+        pos.docs.append(dict(symbol="AAA", status="OPEN", entry_price=100.0, quantity=50, entry_date=datetime(2026, 11, 20, tzinfo=UTC),
+                             exit_pending=dict(decision_day=datetime(2026, 12, 4, tzinfo=UTC), decision_close=91.0, deferred_days=0)))
+        rep = S.run_morning(FakeCol(), pos, {"AAA": quote(open_=90.0, bid=89.9, ask=90.1)}, NOW, trading, exec_version=af.EXEC_VERSION)
+        self.assertEqual(pos.docs[0]["status"], "OPEN")
+        self.assertNotIn("sold", rep)
+        self.assertEqual(S.needed_symbols(FakeCol(), MON), [])         # no quote is even requested for a holding
 
 
 if __name__ == "__main__":

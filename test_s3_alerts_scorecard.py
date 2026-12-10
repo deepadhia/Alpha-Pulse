@@ -51,9 +51,10 @@ class TestMessage(unittest.TestCase):
         m = self.build(rows=[pos_row("XYZ", alert=True, last_close=95.0, trailing=98.0), pos_row("OK1")])
         self.assertEqual(m["n_alerts"], 1)
         self.assertEqual(m["n_open"], 2)
-        self.assertIn("STOP FIRED", m["text"])
+        self.assertIn("STOP ALERT", m["text"])
         self.assertIn("Paper action: exit at the next open", m["text"])
-        self.assertIn("sold automatically at the next open", m["text"])
+        self.assertIn("provisional", m["text"])                       # the evening price is the last 30 minutes; the official close decides
+        self.assertIn("official close decides", m["text"])
         self.assertNotIn("python s3_paper.py", m["text"])
         self.assertIn("OPEN POSITIONS", m["text"])
 

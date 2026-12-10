@@ -4,6 +4,23 @@ All notable changes, quantitative safeguards, and alerting architecture updates 
 
 ---
 
+## [v3.8.18-patch] - 2026-12-10: S3 paper book 1.2.0: sale = next official open, decided on the official close
+
+* Owner asked that an old-IPO (S3) sale be the next day's open price only, entries unchanged. SUNSHINE's displayed stop fell 546.75 -> 541.31 between 8 and 9 Dec because the evening job builds the same-day bar from the last 30-minute candle (607.50 on 8 Dec) and the official daily close (601.45) replaced it the next morning; the trail is recomputed from the bars each run. Measured against Upstox on four held names over five sessions, the two closes differ by up to about 1%.
+* S3 paper book 1.2.0 (rule 25; `S3_PAPER_COHORT` now 1.0.0, 1.1.0, 1.2.0, pooled: no S3 position had closed under any version): `core/s3_autofill.py` EXEC_VERSION 4.0.0. `autoclose` records the sale at the sale session's official open with no spread, no real-bid walk and no lower-circuit deferral (`exit_model` official_next_open). The evening 30-minute close is only a provisional alert; the engine reports a sale once the official close of the decision day is in the data, so it is recorded the following evening, at the open it would have been sold at. `mark_pending_exits`, `exit_pending` and the 09:15 S3 sale (`core/s3_open_exec.py`) are removed; the 09:15 job still fills S3 buys against the real ask (unchanged). Paper rules and their fingerprint are unchanged; `SCANNER_VERSION` untouched; policy P's sales are untouched.
+* Not changed: the evening marks and the displayed trailing stop still use the provisional bar and can move by up to about 1% when the official close replaces it.
+
+---
+
+## [v3.8.17-patch] - 2026-12-10: problem-only daily Telegram, compact weekly and monthly reviews, unsettled sales no longer vanish
+
+* Owner found the evening report confusing and asked for a message only on an issue plus weekly and monthly reviews. `daily_report.py` now sends a short "needs attention" message only when a job failed or the snapshot has warnings (`DAILY_REPORT_MODE=issues`, default); `always` or `--full` gives the redesigned full evening report. `core/daily_report.py` gained `issues()` and `build_alert()`.
+* `core/period_review.py` rewritten compact: two lines per holding and per closed trade, short strategy names, no verdict text, profit factor only at the pre-registered count, switched-off books omitted (`SHOW_SWITCHED_OFF = False`).
+* Fix: a stop-loss sale waiting for its final price (`exit_settled` not true) was dropped from every list. The snapshot now carries it as `sold_unsettled` (shown, never counted in results); the old "left out of the results" warning is removed.
+* No trading rule, fill model, record or version changed; `SCANNER_VERSION` untouched. Details in SESSION_HANDOFF section 29.
+
+---
+
 ## [v3.8.16-patch] - 2026-12-05: weekly and monthly reviews rebuilt; no pooled results
 
 * Owner asked for proper weekly and monthly reviews. Four old messages pooled different books: the weekly audit's "Performance Snapshot" (one win rate over every CLOSED record in `positions`, no cost, no cohort filter), the scanner's Sunday `weekly_summary` and 1st-of-month `monthly_review` (counts, "Live Book Highlights", an unexplained "Evidence Store x/50"), and the monthly inventory (counts only, no S3). None covered the S3 book.

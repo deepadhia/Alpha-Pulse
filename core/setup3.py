@@ -51,8 +51,11 @@ PAPER_PARAMS = Setup3Params(max_turn_cr=PAPER_MAX_TURN_CR)
 # 1.1.0 (2026-12-05): same paper RULES (fingerprint unchanged), new EXECUTION: real open-time book, minute bars + measured spread, automatic
 # sales (core/s3_autofill.py EXEC_VERSION 3.0.0, core/s3_open_exec.py).  1.0.0 trades are pooled: identical signals and exits, and a re-price of
 # three 1.0.0 fills with the new model differed by at most 0.2%; every record names its fill_model / exit_model.
-S3_PAPER_VERSION = "1.1.0"
-S3_PAPER_COHORT = ("1.0.0", "1.1.0")
+# 1.2.0 (2026-12-10): same paper RULES again; the SALE convention is now the next session's official open only (EXEC_VERSION 4.0.0): no real-bid walk,
+# no modelled spread, no lower-circuit deferral, and the stop decision waits for the official daily close (the evening 30-minute close is provisional).
+# Entries unchanged.  Pooled with 1.0.0 / 1.1.0: no S3 position had closed under any version when this changed, so no closed trade mixes conventions.
+S3_PAPER_VERSION = "1.2.0"
+S3_PAPER_COHORT = ("1.0.0", "1.1.0", "1.2.0")
 
 
 def paper_rules_fingerprint() -> str:

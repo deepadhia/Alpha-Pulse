@@ -69,7 +69,7 @@ STRATEGIES: Dict[str, dict] = {
         fills=dict(level="realistic", entry="Opens above the buy level: the real ask at 09:15, walking the order book up to the limit. Crosses it later in the day: "
                                              "the 1-minute bar where it crossed plus that morning's real spread of the same stock. No fill above the limit or on an "
                                              "upper-circuit day. Buys before 7 Dec 2026 used estimated prices.",
-                   exit="Sold automatically at the real bid at the next 09:15 open (lower-circuit days wait); estimated only if that quote is missing."),
+                   exit="Sold at the next session's official open, only after the official close confirms the stop (no spread or order-book model)."),
         needed=40,
     ),
     "shelf": dict(

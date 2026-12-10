@@ -110,11 +110,8 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
             lines += ["", execution_card(x)]
 
     if settled.get("sold"):
-        lines += ["", "🔴 <b>PAPER SALES RECORDED</b> (stop-loss: sold at the open):"]
+        lines += ["", "🔴 <b>PAPER SALES RECORDED</b> (stop-loss confirmed on the official close: sold at that session's official open):"]
         lines += [f"  • {e(x)}" for x in settled["sold"]]
-    if settled.get("sale_deferred"):
-        lines += ["", "⏸️ <b>SALE DEFERRED</b> (lower circuit, no buyers):"]
-        lines += [f"  • {e(x)}" for x in settled["sale_deferred"]]
 
     if settled.get("expired"):
         lines += ["", "⏳ <b>ORDERS THAT DID NOT FILL</b> (expired at market close):"]
@@ -122,7 +119,7 @@ def build_message(rows: list, entries: list, order_day: pd.Timestamp, data_asof,
             lines += ["", execution_card(x)]
 
     if alerts:
-        lines += ["", "🛑 <b>STOP FIRED: sold automatically at the next open</b> (real bid at 09:15)"]
+        lines += ["", "🛑 <b>STOP ALERT: close at or below the stop</b> (price from the last 30 minutes, provisional; the official close decides and the paper sale is recorded at the next open once it confirms)"]
         for r in alerts:
             pnl_str = f"{r['pnl_pct']:+.1f}%"
             lines += [
@@ -314,22 +311,18 @@ def main(argv=None):
             frozen = res["candles"]
             res = osh.s3_collect(order_day, cfg, refresh=lambda c, l, h: ({**c, **frozen}, rf_report(res)))
             rf = res.get("refresh") or rf
-    # Record the sale of every position whose stop fired (next open less the modelled spread; lower-circuit lock defers it).
+    # Record the sale of every position whose stop fired on an official close (that session's official open, nothing else).
     if not a.no_autofill:
         from core import s3_autofill
         sales = s3_autofill.autoclose(s3_paper_positions_col, res["rows"], res["candles"], apply=not a.dry_run)
-        print(f"[s3_autoclose] sold {len(sales['sold'])}, deferred {len(sales['deferred'])}, waiting {len(sales['waiting'])}"
+        print(f"[s3_autoclose] sold {len(sales['sold'])}, waiting {len(sales['waiting'])}"
               + (" (dry run: nothing written)" if a.dry_run else ""))
-        for line in sales["sold"] + sales["deferred"] + sales["waiting"]:
+        for line in sales["sold"] + sales["waiting"]:
             print(f"[s3_autoclose] {line}")
-        # Holdings whose stop fired on today's close: marked for the 09:15 sale at the real bid (core/s3_open_exec.py, run by resting_morning_exec.py).
-        for line in s3_autofill.mark_pending_exits(s3_paper_positions_col, res["rows"], res["candles"], apply=not a.dry_run):
-            print(f"[s3_pending_sale] {line}")
         # What the 09:15 job did today against the real book is reported here too (the morning job sends no S3 message of its own).
         from core import s3_open_exec
         morning = s3_open_exec.morning_records(s3_paper_positions_col, run_day)
-        settled = dict(settled or {}, sold=morning["sold"] + sales["sold"], sale_deferred=sales["deferred"],
-                       filled=morning["filled"] + list((settled or {}).get("filled") or []))
+        settled = dict(settled or {}, sold=sales["sold"], filled=morning["filled"] + list((settled or {}).get("filled") or []))
         if sales["sold"] and not a.dry_run:
             frozen = res["candles"]
             res = osh.s3_collect(order_day, cfg, refresh=lambda c, l, h: ({**c, **frozen}, rf_report(res)))

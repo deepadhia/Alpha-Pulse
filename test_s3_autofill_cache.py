@@ -506,7 +506,7 @@ class TestRealisticEntry(unittest.TestCase):
 
 
 class TestAutoclose(unittest.TestCase):
-    """2026-12-05: a fired S3 stop is sold automatically at the next open less the spread (it used to wait for a manual record)."""
+    """2026-12-10 (exec 4.0.0): a fired S3 stop is sold at the next session's OFFICIAL open, nothing else: no spread, no deferral."""
 
     def setUp(self):
         self.pos = FakeCol()
@@ -515,30 +515,28 @@ class TestAutoclose(unittest.TestCase):
     def row(self, exit_date="2026-11-12"):
         return dict(symbol="AAA", status="EXITED", exit_date=pd.Timestamp(exit_date), exit_price=90.0, exit_reason="Stop Loss")
 
-    def test_sale_at_next_open_less_spread(self):
+    def test_sale_at_the_official_open_exactly(self):
         c = history("AAA", last_day="2026-11-12", close=91.0, extra=[("2026-11-12", 90.0, 91.0, 89.0, 90.5)])
         out = af.autoclose(self.pos, [self.row()], c)
         p = self.pos.docs[0]
         self.assertEqual(p["status"], "CLOSED")
-        self.assertLess(p["exit_price"], 90.0)                       # open less the modelled spread
-        self.assertGreater(p["exit_price"], 89.0)
-        self.assertEqual(p["exit_model"], "daily_open_tier_spread")
+        self.assertEqual(p["exit_price"], 90.0)                      # the open itself: no spread taken off
+        self.assertEqual(p["exit_model"], "official_next_open")
+        self.assertEqual(p["exit_exec_version"], "4.0.0")
         self.assertEqual(p["exit_price_engine"], 90.0)
-        self.assertAlmostEqual(p["pnl_pct"], (p["exit_price"] / 100.0 - 1) * 100)
+        self.assertAlmostEqual(p["pnl_pct"], -10.0)
         self.assertEqual(len(out["sold"]), 1)
+        self.assertEqual(out["deferred"], [])
 
-    def test_lower_circuit_lock_defers_then_sells(self):
-        locked = ("2026-11-12", 86.45, 86.45, 86.45, 86.45)           # prev close 91.0, locked at -5% all day
-        c = history("AAA", last_day="2026-11-12", close=91.0, extra=[locked])
+    def test_lower_circuit_open_is_still_just_the_open(self):
+        locked = ("2026-11-12", 86.45, 86.45, 86.45, 86.45)           # prev close 91.0, locked at -5% all day: no deferral any more
+        c = history("AAA", last_day="2026-11-12", close=91.0, extra=[locked, ("2026-11-13", 84.0, 85.0, 82.0, 83.0)])
         out = af.autoclose(self.pos, [self.row()], c)
-        self.assertEqual(self.pos.docs[0]["status"], "OPEN")
-        self.assertEqual(len(out["deferred"]), 1)
-        c2 = history("AAA", last_day="2026-11-12", close=91.0, extra=[locked, ("2026-11-13", 84.0, 85.0, 82.0, 83.0)])
-        out = af.autoclose(self.pos, [self.row()], c2)
         p = self.pos.docs[0]
         self.assertEqual(p["status"], "CLOSED")
-        self.assertEqual(p["exit_deferred_days"], 1)
-        self.assertEqual(str(pd.Timestamp(p["exit_date"]).date()), "2026-11-13")
+        self.assertEqual(p["exit_price"], 86.45)
+        self.assertEqual(str(pd.Timestamp(p["exit_date"]).date()), "2026-11-12")
+        self.assertEqual(out["deferred"], [])
 
     def test_waits_for_the_sale_session(self):
         c = history("AAA", last_day="2026-11-12", close=91.0)
