@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """
-daily_report.py -- the single evening Telegram report (all books, plain language), sent once per session.
+daily_report.py -- the daily Telegram check.  By default (DAILY_REPORT_MODE=issues) it sends a short message ONLY when something is wrong
+(a job that did not run or deliver, stale prices); a quiet day sends nothing.  Routine results come in the weekly and monthly reviews
+(period_review.py).  DAILY_REPORT_MODE=always sends the full evening report every session (core/daily_report.build_report).
 
   python daily_report.py --dry-run          # print only
   python daily_report.py                    # send (priority "report": passes TELEGRAM_MODE=paper) and record it
@@ -14,13 +16,14 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from core.daily_report import build_report
+from core.daily_report import build_alert, build_report
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--snapshot", help="read this snapshot JSON instead of building one")
+    ap.add_argument("--full", action="store_true", help="use the full evening report whatever DAILY_REPORT_MODE says (with --dry-run to just read it)")
     ap.add_argument("--force", action="store_true", help="send even if today's report was already sent")
     a = ap.parse_args(argv)
 
@@ -31,7 +34,12 @@ def main(argv=None):
         snap = dashboard_export.collect()
     from utils import telegram_mode
     snap["mode"] = telegram_mode()          # the mode this run sends under, not the one the snapshot was built under
-    text = build_report(snap, os.getenv("DASHBOARD_URL", ""))
+    url = os.getenv("DASHBOARD_URL", "")
+    full = a.full or os.getenv("DAILY_REPORT_MODE", "issues").strip().lower() == "always"
+    text = build_report(snap, url) if full else build_alert(snap, url)
+    if text is None:
+        print(f"No issues for {snap['as_of']}; nothing sent (weekly and monthly reviews carry the routine results).")
+        return
     print(text)
     if a.dry_run:
         return

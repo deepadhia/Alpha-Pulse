@@ -12,6 +12,7 @@ from core import report_snapshot as rs
 from test_report_snapshot import pos, snapshot
 
 UTC = timezone.utc
+NL = chr(10)
 
 
 def snap_with_versions():
@@ -50,44 +51,43 @@ class TestWeekly(unittest.TestCase):
 
     def test_each_active_strategy_has_its_own_block_and_nothing_is_pooled(self):
         t = self.text
-        self.assertIn("weekly review: 30 Nov to 04 Dec 2026", t)
-        self.assertIn("<b>IPO Listing-High Breakout</b> (pre-placed orders)", t)
-        self.assertIn("<b>Old-IPO Record-High Breakout</b>", t)
+        self.assertIn("weekly: 30 Nov to 04 Dec 2026", t)
+        self.assertIn("<b>Main</b> (IPO listing-high)", t)
+        self.assertIn("Holding 1, avg +10.0% before costs" + NL + NL + "🟢 <b>NEW</b>  +10.0%" + NL + "Bought 02 Dec at ₹100.00 · now ₹110.00 · new", t)   # two lines per holding
+        self.assertIn("<b>Test</b> (old-IPO record-high)" + NL + NL + "Closed 0 of 40 needed", t)
+        self.assertNotIn("Holding nothing", t)                                     # an empty list gets no line
         for pooled in ("WEEKLY SUMMARY", "Evidence Store", "Live Book", "━"):
             self.assertNotIn(pooled, t)
 
     def test_week_activity_is_listed(self):
         t = self.text
-        self.assertIn("This week: 1 bought, 1 sold.", t)
-        self.assertIn("Bought NEW on 02 Dec", t)
-        self.assertIn("Sold WIN on 03 Dec: +10.0% after costs (Stop-loss hit, held 13 days)", t)     # 11% less the 1% friction
-        self.assertNotIn("Sold OLD", t)                                            # sold in an earlier week
+        self.assertIn("Bought 02 Dec at", t)
+        self.assertIn("🟢 <b>WIN</b>  +10.0%" + NL + "20 Nov to 03 Dec · stop-loss hit · this week", t)    # 11% less the 1% friction
+        self.assertIn("🔴 <b>OLD</b>  -5.0%" + NL + "10 Nov to 24 Nov · no progress within 14 days" + NL, t)   # earlier sale: listed, not tagged this week
 
     def test_results_so_far_and_honest_verdict(self):
         t = self.text
-        self.assertIn("All closed trades so far: 2, won 1 (50.0%), average +2.5% after costs", t)
-        self.assertIn("closed only", t)
-        self.assertIn("including open trades", t)
-        self.assertNotIn("without the best 3", t)                                  # monthly only
-        self.assertIn("Verdict: 2 of 20 closed trades needed, too early to judge", t)
-        self.assertIn("treat these numbers as progress, not proof", t)
+        self.assertIn("Closed 2 of 20 needed, 1 won, avg +2.5% after costs", t)
+        self.assertNotIn("profit factor", t)                                       # no verdict numbers before the pre-registered count
+        self.assertNotIn("Verdict", t)
+        self.assertLess(len(t), 1200)                                              # short on purpose
 
     def test_version_split_is_shown(self):
-        self.assertIn("By version: 1.1.0: 2 closed, 0 open · 1.2.0: 0 closed, 1 open", self.text)
+        self.assertIn("Versions: 1.1.0: 2 closed, 0 open · 1.2.0: 0 closed, 1 open", self.text)
 
     def test_switched_off_books_and_data_checks(self):
         t = self.text
-        self.assertIn("<b>Switched off</b>", t)
-        self.assertIn("Shelf Breakout (paper only): holding 1", t)
-        self.assertIn("Data checks: 1 warning, 2 records repaired automatically", t)
+        for off_book in ("Shelf", "Range", "Intraday alerts", "off, no new buys", "VEE"):
+            self.assertNotIn(off_book, t)                                          # switched-off books are not in the message
+        self.assertIn("No issues. (1 data warning, 2 records auto-repaired)", t)
 
     def test_problems_come_first(self):
         snap = snap_with_versions()
         snap["health"] = [dict(job="Morning fills (09:15)", ok=False, detail="did not run")]
         t = PR.build_review(snap, "weekly", "2026-11-30", "2026-12-04", data_checks=dict(errors=["❌ listing data missing for ABC"], warnings=[], fixes=0))
-        self.assertLess(t.index("Needs attention"), t.index("IPO Listing-High Breakout"))
+        self.assertLess(t.index("Needs attention"), t.index("<b>Main</b>"))
         self.assertIn("Data check: listing data missing for ABC", t)
-        self.assertIn("Data checks: 1 error", t)
+        self.assertNotIn("No issues", t)
 
     def test_data_check_summary_drops_the_pooled_performance_gate(self):
         audit = dict(audit_id="audit_1", fixes_applied=["a"], findings=[
@@ -101,15 +101,14 @@ class TestWeekly(unittest.TestCase):
 class TestMonthly(unittest.TestCase):
     def test_month_block_has_three_profit_factors(self):
         t = PR.build_review(snap_with_versions(), "monthly", *PR.month_bounds("2026-11"))
-        self.assertIn("monthly review: November 2026", t)
-        self.assertIn("This month: 2 bought, 1 sold.", t)                          # WIN and OLD entered in November; OLD sold in November
-        self.assertIn("Sold OLD on 24 Dec".replace("Dec", "Nov"), t)
-        self.assertIn("without the best 3 needs 4+ closed trades", t)
-        self.assertIn("Best +10.0%, worst -5.0%", t)
+        self.assertIn("monthly: November 2026", t)
+        self.assertIn("10 Nov to 24 Nov · no progress within 14 days · this month", t)   # sold in November
+        self.assertIn("20 Nov to 03 Dec · stop-loss hit" + NL, t)                  # sold in December: listed, not tagged
 
     def test_quiet_month_says_so(self):
         t = PR.build_review(snap_with_versions(), "monthly", *PR.month_bounds("2026-10"))
-        self.assertIn("This month: no buys or sales.", t)
+        self.assertNotIn("this month", t)
+        self.assertNotIn("· new", t)
 
 
 class TestRunners(unittest.TestCase):
@@ -153,8 +152,9 @@ class TestHoldingsCount(unittest.TestCase):
         s3 = next(s for s in snap["strategies"] if s["key"] == "s3")
         self.assertEqual((s3["stats"]["open"], s3["stats"]["open_unpriced"]), (2, 1))
         t = PR.build_review(snap, "weekly", "2026-11-30", "2026-12-04")
-        self.assertIn("Holding now: 2 (average +7.0% before costs; 1 bought too recently to have a price)", t)
+        self.assertIn("Holding 2, avg +7.0% before costs, 1 too new to price", t)
+        self.assertIn("⚪ <b>AER</b>  no price yet" + NL + "Bought 04 Dec at ₹256.00", t)
 
     def test_missing_weekly_audit_is_said(self):
         t = PR.build_review(snap_with_versions(), "weekly", "2026-11-30", "2026-12-04", data_checks=dict(missing=True))
-        self.assertIn("no weekly data audit in the last 3 days", t)
+        self.assertIn("Weekly data audit did not run in the last 3 days", t)

@@ -30,7 +30,7 @@ class TestMonthlyDelivery(unittest.TestCase):
             self.assertEqual([f.name for f in files], ["monthly_audit_2026_11.json"])
             report = json.loads(files[0].read_text(encoding="utf-8"))
             self.assertEqual(report["delivery"], "failed")
-            self.assertIn("monthly review: November 2026", report["text"])
+            self.assertIn("monthly: November 2026", report["text"])
 
     def test_no_telegram_mode_saves_without_attempting_delivery(self):
         send = MagicMock()

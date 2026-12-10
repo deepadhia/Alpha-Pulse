@@ -1,7 +1,7 @@
 name: Dashboard and Evening Report
 
 # One read-only snapshot of every book (dashboard_export.py -> dashboard/data.json), then:
-#   1. the single plain-language evening Telegram report (daily_report.py; once per session, recorded in system_audits DAILY_REPORT)
+#   1. the daily Telegram check (daily_report.py): a short message ONLY when something is wrong; routine results are in the weekly and monthly reviews
 #   2. dashboard assets (dashboard/index.html + data.json); Pages deployment is disabled in this release.
 # Runs after the evening P order job finishes (that is the last evening job), with a late cron as backup.
 #
@@ -10,7 +10,8 @@ name: Dashboard and Evening Report
 #   DASHBOARD_DEPLOY   reserved for a later release after Access verification; publishing is currently hard-disabled below
 #   DASHBOARD_PROJECT  Cloudflare Pages project name (default alpha-pulse-dashboard)
 #   DASHBOARD_URL      the dashboard address, printed at the end of the report
-#   DAILY_REPORT       set to false to stop the evening report
+#   DAILY_REPORT       set to false to stop the daily check
+#   DAILY_REPORT_MODE  issues (default: message only on a problem) | always (the full evening report every session)
 #   STRATEGIES_OFF     setups that open no new trades (core/strategy_switches.py); unset = scanner_intraday,shelf,range,hourly; none = all on
 # Secrets (environment "production"): MONGO_URI, TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, and for the deploy CLOUDFLARE_API_TOKEN
 # (permission: Cloudflare Pages Edit) and CLOUDFLARE_ACCOUNT_ID.
@@ -60,7 +61,7 @@ jobs:
           if [ -z "$MONGO_URI" ]; then echo "MONGO_URI is missing"; exit 1; fi
           python dashboard_export.py
 
-      - name: Send evening report
+      - name: Daily check (message only on a problem)
         if: ${{ vars.DAILY_REPORT != 'false' && (github.event_name != 'workflow_dispatch' || github.event.inputs.send_report == 'true') }}
         env:
           MONGO_URI: ${{ secrets.MONGO_URI }}
@@ -69,6 +70,7 @@ jobs:
           TELEGRAM_MODE: ${{ vars.TELEGRAM_MODE || 'live' }}
           STRATEGIES_OFF: ${{ vars.STRATEGIES_OFF }}
           DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}
+          DAILY_REPORT_MODE: ${{ vars.DAILY_REPORT_MODE }}
         run: python daily_report.py --snapshot dashboard/data.json
 
       - name: Deploy dashboard to Cloudflare Pages

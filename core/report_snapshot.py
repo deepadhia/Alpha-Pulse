@@ -307,13 +307,13 @@ def build_snapshot(*, position_groups: Dict[str, dict], s3_positions: Iterable[d
     last_session:    strategy key -> dict(filled=[...], expired=[...]) for the session just settled.
     closes:          symbol -> dict(date, close) official closes from the candle cache.
     """
-    books = {k: dict(closed=[], open=[], pending=0) for k in STRATEGIES}
+    books = {k: dict(closed=[], open=[], pending=[]) for k in STRATEGIES}
     for _, group in position_groups.items():
         for bucket in ("closed", "open", "pending"):
             for doc in group.get(bucket, []):
                 key = strategy_of(doc)
                 if bucket == "pending":
-                    books[key]["pending"] += 1
+                    books[key]["pending"].append(closed_row(doc))   # sold, final price not yet confirmed: shown, never counted
                 elif bucket == "closed":
                     books[key]["closed"].append(closed_row(doc))
                 else:
@@ -347,7 +347,7 @@ def build_snapshot(*, position_groups: Dict[str, dict], s3_positions: Iterable[d
             stats=st, verdict=verdict(meta["needed"], st["closed"]), equity=equity_curve(closed),
             open=sorted(b["open"], key=lambda r: (r["entry_date"] or "", r["symbol"])),
             closed=sorted(closed, key=lambda r: (r["exit_date"] or "", r["symbol"]), reverse=True),
-            pending_settlement=b["pending"],
+            pending_settlement=len(b["pending"]), sold_unsettled=b["pending"],
             orders=sorted(orders.get(key, []), key=lambda r: (r["distance_pct"] is None, r["distance_pct"] or 0.0)),
             last_session=last_session.get(key, dict(filled=[], expired=[])),
         ))

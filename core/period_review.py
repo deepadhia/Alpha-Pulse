@@ -6,8 +6,9 @@ Rules (AGENTS.md sections 2 and 10):
   * results are NEVER pooled across strategies (different rules and fill models): every strategy has its own block;
   * every result is net of the snapshot's friction (1% per trade) and labelled paper;
   * profit factor is shown closed-only and including open trades (weekly), plus excluding the top 3 trades (monthly);
-  * no verdict wording until a strategy reaches its pre-registered number of closed trades;
+  * no verdict wording until a strategy reaches its pre-registered number of closed trades (profit factor is shown only then, three ways);
   * when a strategy holds trades from more than one version, the split is shown.
+Compact on purpose (owner, 2026-12-10: "verbose messages are not needed"): one short block per strategy, activity lines only when something happened.
 Pure functions: no database, no network.
 """
 from __future__ import annotations
@@ -87,74 +88,93 @@ def version_split(s: dict) -> Optional[str]:
 
 
 # ------------------------------------------------------------------------------------------------ blocks
-def _strategy_block(s: dict, start: str, end: str, monthly: bool, word: str) -> List[str]:
+SHORT = {"p_resting": ("Main", "IPO listing-high"), "p_scanner": ("Intraday alerts", "IPO listing-high"), "s3": ("Test", "old-IPO record-high"),
+         "shelf": ("Shelf", "breakout"), "range": ("Range", "breakout"), "hourly": ("Hourly", "watchlist")}
+
+
+def _short(s: dict) -> str:
+    return SHORT.get(s.get("key"), (s.get("name", "?"), ""))[0]
+
+
+SHOW_SWITCHED_OFF = False        # owner, 2026-12-10: shelf, range and intraday-alert books are not wanted in the weekly or monthly message
+MAX_CLOSED_LISTED = 10          # newest first; older ones are counted, not listed
+
+
+def _mark(pnl) -> str:
+    return "⚪" if pnl is None else ("🟢" if pnl >= 0 else "🔴")
+
+
+def _holding_lines(r: dict, new: bool) -> List[str]:
+    """Two lines per holding: name and gain; when it was bought, at what price, and the latest price."""
+    e = html.escape
+    pnl = r.get("pnl_pct")
+    price = f"₹{r['entry_price']:,.2f}" if r.get("entry_price") else "n/a"
+    now = f" · now ₹{r['price']:,.2f}" if r.get("price") else ""
+    return [f"{_mark(pnl)} <b>{e(r['symbol'])}</b>  {_pct(pnl) if pnl is not None else 'no price yet'}",
+            f"Bought {_day(r.get('entry_date'))} at {price}{now}" + (" · new" if new else "")]
+
+
+def _closed_lines(r: dict, in_period: bool, word: str, pending: bool = False) -> List[str]:
+    """Two lines per closed trade: name and result after costs; the dates and why it was sold."""
+    e = html.escape
+    net = r.get("net_pct")
+    gain = "price pending" if net is None else _pct(net) + (" so far (final price pending)" if pending else "")
+    why = "" if r.get("exit_reason") in (None, "", "Not recorded") else f" · {e(r['exit_reason'].lower())}"
+    sold = _day(r.get("exit_date")) if r.get("exit_date") else "sold"
+    return [f"{_mark(net)} <b>{e(r['symbol'])}</b>  {gain}",
+            f"{_day(r.get('entry_date'))} to {sold}{why}" + (f" · this {word}" if in_period else "")]
+
+
+def _strategy_block(s: dict, start: str, end: str, monthly: bool, word: str, off: bool = False) -> List[str]:
+    """One strategy: a heading, then one line per holding, then one line per closed trade (newest first)."""
     e = html.escape
     st = s["stats"]
-    bought = sorted([r for r in s.get("open", []) + s.get("closed", []) if _in(r.get("entry_date"), start, end)],
-                    key=lambda r: (r.get("entry_date") or "", r["symbol"]))
-    sold = sorted([r for r in s.get("closed", []) if _in(r.get("exit_date"), start, end)], key=lambda r: (r.get("exit_date") or "", r["symbol"]))
-    out = ["", f"<b>{e(s['name'])}</b> ({e(s['variant'])})", e(s["role"])]
+    name, what = SHORT.get(s.get("key"), (s.get("name", "?"), ""))
+    title = f"<b>{e(name)}</b>" + (f" ({e(what)})" if what else "") + (" · off, no new buys" if off else "")
+    opened = list(s.get("open", []))
+    # A sale whose final price is not confirmed yet (strategy["sold_unsettled"]) is listed, never counted in totals or results.
+    waiting = [r for r in s.get("sold_unsettled", [])]
+    closed = sorted(s.get("closed", []), key=lambda r: (r.get("exit_date") or "", r["symbol"]), reverse=True)
+    if off and not opened and not any(_in(r.get("exit_date"), start, end) for r in closed) and not waiting:
+        return []                                       # nothing to say about an empty, quiet switched-off book
+    out = ["", title]
 
-    if not bought and not sold:
-        out.append(f"This {word}: no buys or sales.")
-    else:
-        out.append(f"This {word}: {len(bought)} bought, {len(sold)} sold.")
-        for r in bought:
-            price = f" at ₹{r['entry_price']:,.2f}" if r.get("entry_price") else ""
-            out.append(f"  • Bought {e(r['symbol'])} on {_day(r.get('entry_date'))}{price}")
-        for r in sold:
-            held = f", held {r['days_held']} days" if r.get("days_held") is not None else ""
-            out.append(f"  • Sold {e(r['symbol'])} on {_day(r.get('exit_date'))}: {_pct(r.get('net_pct'))} after costs ({e(r.get('exit_reason') or 'exit')}{held})")
-        if sold:
-            net = [r["net_pct"] for r in sold if r.get("net_pct") is not None]
-            if net:
-                out.append(f"  Sales this {word}: total {_pct(sum(net))}, average {_pct(sum(net) / len(net))} per trade")
-
-    if st.get("open"):
-        unpriced = st.get("open_unpriced") or 0
-        avg = f"average {_pct(st.get('open_avg'))} before costs" if st.get("open_avg") is not None else "no price yet"
-        if unpriced and st.get("open_avg") is not None:
-            avg += f"; {unpriced} bought too recently to have a price"
-        out.append(f"Holding now: {st['open']} ({avg})")
-    else:
-        out.append("Holding now: nothing")
-
-    if st.get("closed"):
-        net_all = [r["net_pct"] for r in s.get("closed", []) if r.get("net_pct") is not None]
-        out.append(f"All closed trades so far: {st['closed']}, won {st['wins']} ({_pct(st.get('win_rate'), False)}), "
-                   f"average {_pct(st.get('avg_net'))} after costs")
-        pf = f"Profit factor: {_pf(st.get('pf_closed'), st.get('pf_closed_no_losses'))} closed only, {_pf(st.get('pf_with_open'))} including open trades"
-        if monthly:
-            ex = pf_ex_top(net_all)
-            pf += f", {_pf(ex)} without the best 3" if ex is not None else ", without the best 3 needs 4+ closed trades"
-            out.append(pf)
-            out.append(f"Best {_pct(st.get('best'))}, worst {_pct(st.get('worst'))}, average hold {st.get('avg_days') or 'n/a'} days")
-        else:
-            out.append(pf)
-    else:
-        out.append("All closed trades so far: none yet")
+    if opened:
+        avg = f", avg {_pct(st['open_avg'])} before costs" if st.get("open_avg") is not None else ""
+        if st.get("open_unpriced"):
+            avg += f", {st['open_unpriced']} too new to price"
+        out += ["", f"Holding {len(opened)}{avg}"]
+        for r in opened:
+            out += [""] + _holding_lines(r, _in(r.get("entry_date"), start, end))
 
     v = s.get("verdict") or {}
-    if v:
-        out.append(f"Verdict: {v.get('have', 0)} of {v.get('needed')} closed trades needed"
-                   + (" (enough to judge)" if v.get("ready") else ", too early to judge"))
+    rows = [(r, _in(r.get("exit_date"), start, end)) for r in closed]
+    if off:
+        rows = [(r, f) for r, f in rows if f]           # a switched-off book lists only this period's sales
+    if rows or waiting:
+        if off:
+            head = f"Sold this {word}"
+        elif st.get("closed"):
+            head = f"Closed {st['closed']} of {v.get('needed')} needed, {st['wins']} won, avg {_pct(st.get('avg_net'))} after costs"
+        else:
+            head = f"Closed 0 of {v.get('needed')} needed"
+        out += ["", head]
+        for r, f in rows[:MAX_CLOSED_LISTED]:
+            out += [""] + _closed_lines(r, f and not off, word)
+        if len(rows) > MAX_CLOSED_LISTED:
+            out += ["", f"...and {len(rows) - MAX_CLOSED_LISTED} earlier"]
+        for r in waiting:
+            out += [""] + _closed_lines(r, _in(r.get("exit_date"), start, end) and not off, word, pending=True)
+        if v.get("ready") and not off:
+            net_all = [r["net_pct"] for r in closed if r.get("net_pct") is not None]
+            ex = pf_ex_top(net_all)
+            out.append(f"Profit factor {_pf(st.get('pf_closed'), st.get('pf_closed_no_losses'))} closed, {_pf(st.get('pf_with_open'))} with open"
+                       + (f", {_pf(ex)} without best 3" if ex is not None else ""))
+    elif not off:
+        out += ["", f"Closed 0 of {v.get('needed')} needed"]
     split = version_split(s)
-    if split:
-        out.append(f"By version: {e(split)}")
-    return out
-
-
-def _off_block(off: List[dict], start: str, end: str, word: str) -> List[str]:
-    e = html.escape
-    if not off:
-        return []
-    out = ["", "<b>Switched off</b> (no new trades; trades already open run to their normal exit)"]
-    for s in off:
-        sold = [r for r in s.get("closed", []) if _in(r.get("exit_date"), start, end)]
-        line = f"• {e(s['name'])} ({e(s['variant'])}): holding {len(s.get('open', []))}"
-        if sold:
-            line += "; sold this " + word + ": " + ", ".join(f"{e(r['symbol'])} {_pct(r.get('net_pct'))}" for r in sold)
-        out.append(line)
+    if split and not off:
+        out += ["", f"Versions: {e(split)}"]
     return out
 
 
@@ -174,42 +194,36 @@ def build_review(snap: dict, kind: str, start: str, end: str, data_checks: Optio
     e = html.escape
     monthly = kind == "monthly"
     word = "month" if monthly else "week"
-    title = (f"<b>AlphaPulse monthly review: {pd.Timestamp(start).strftime('%B %Y')}</b>" if monthly
-             else f"<b>AlphaPulse weekly review: {_span(start, end)}</b>")
+    when = pd.Timestamp(start).strftime("%B %Y") if monthly else _span(start, end)
     paper = snap.get("mode") != "live"
-    out = [title, "Paper test: no real money is used." if paper else "Live mode.",
-           f"Prices up to the {_day(snap.get('as_of'))} close. Results are after {snap.get('friction_pct', 1.0):g}% costs per trade."]
+    out = [f"<b>AlphaPulse {word}ly: {when}</b>",
+           ("Paper test" if paper else "Live") + f", results after {snap.get('friction_pct', 1.0):g}% costs, prices to {_day(snap.get('as_of'))}"]
 
     problems = [h for h in snap.get("health", []) if not h.get("ok")]
     dc_err = (data_checks or {}).get("errors") or []
-    if problems or snap.get("warnings") or dc_err:
-        out += ["", "⚠️ <b>Needs attention</b>"]
-        out += [f"• {e(h['job'])}: {e(h['detail'])}" for h in problems]
-        out += [f"• {e(w)}" for w in snap.get("warnings", [])]
-        out += [f"• Data check: {e(m.replace('❌ ', ''))}" for m in dc_err[:5]]
-        if len(dc_err) > 5:
-            out.append(f"• ...and {len(dc_err) - 5} more data-check errors (see the weekly audit log)")
+    attention = [f"{e(h['job'])}: {e(h['detail'])}" for h in problems] + [e(w) for w in snap.get("warnings", [])]
+    attention += [f"Data check: {e(m.replace('❌ ', ''))}" for m in dc_err[:5]]
+    if len(dc_err) > 5:
+        attention.append(f"...and {len(dc_err) - 5} more data-check errors (see the weekly audit log)")
+    if data_checks is not None and data_checks.get("missing") and not monthly:
+        attention.append("Weekly data audit did not run in the last 3 days")
+    if attention:
+        out += ["", "⚠️ <b>Needs attention</b>"] + [f"• {x}" for x in attention]
 
     active = [s for s in snap.get("strategies", []) if s.get("active")]
     off = [s for s in snap.get("strategies", []) if not s.get("active")]
     for s in active:
         out += _strategy_block(s, start, end, monthly, word)
-    out += _off_block(off, start, end, word)
+    if SHOW_SWITCHED_OFF:
+        for s in off:
+            out += _strategy_block(s, start, end, monthly, word, off=True)
 
-    if data_checks is not None and data_checks.get("missing"):
-        out += ["", "Data checks: no weekly data audit in the last 3 days (check the Weekly System Audit workflow)."]
-    elif data_checks is not None:
-        w, fx = len(data_checks.get("warnings") or []), data_checks.get("fixes", 0)
-        parts = []
-        if dc_err:
-            parts.append(f"{len(dc_err)} error{'s' if len(dc_err) != 1 else ''}")
-        if w:
-            parts.append(f"{w} warning{'s' if w != 1 else ''}")
-        if fx:
-            parts.append(f"{fx} record{'s' if fx != 1 else ''} repaired automatically")
-        out += ["", "Data checks: " + (", ".join(parts) + " (details in the weekly audit log)" if parts else "all clear")]
-
-    out += ["", "Too few closed trades to judge any strategy until its verdict count is reached; treat these numbers as progress, not proof."]
+    if not attention:
+        w, fx = len((data_checks or {}).get("warnings") or []), (data_checks or {}).get("fixes", 0)
+        note = ""
+        if w or fx:
+            note = " (" + ", ".join(x for x in (f"{w} data warning{'s' if w != 1 else ''}" if w else "", f"{fx} record{'s' if fx != 1 else ''} auto-repaired" if fx else "") if x) + ")"
+        out += ["", "No issues." + note]
     if dashboard_url:
         out.append(f"Dashboard: {e(dashboard_url)}")
-    return "\n".join(out)
+    return chr(10).join(out)

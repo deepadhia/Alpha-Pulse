@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from core import report_snapshot as rs
-from core.daily_report import build_report
+from core.daily_report import build_alert, build_report
 
 UTC = timezone.utc
 
@@ -113,13 +113,14 @@ class TestHealth(unittest.TestCase):
 class TestReport(unittest.TestCase):
     def test_report_reads_plainly(self):
         text = build_report(snapshot(), "https://example.pages.dev")
-        self.assertIn("Paper test: no real money is used.", text)
-        self.assertIn("Bought: AER", text)
-        self.assertIn("Sold: WIN +10.0% after costs: Stop-loss hit", text)
-        self.assertIn("Buy above ₹177.65", text)
-        self.assertIn("1 more far away (over 10% above price): TRI", text)
-        self.assertIn("2 closed, 1 won, average +2.5%", text)
-        self.assertIn("Verdict after 40 closed trades: 0 of 40 done", text)
+        self.assertIn("paper test, no real money is used", text)
+        self.assertIn("Bought: AER at ₹256.57", text)
+        self.assertIn("Sold: WIN +10.0% after costs, stop-loss hit", text)
+        self.assertIn("Buys if it trades above ₹177.65", text)
+        self.assertIn("Last close ₹166.00, needs a rise of 7.0%", text)
+        self.assertIn("Far away (would need a rise of more than 10%): TRI", text)
+        self.assertIn("2 trades finished: 1 made money, average +2.5% per trade.", text)
+        self.assertIn("Too early to judge: needs 40 finished trades, has 0.", text)
         self.assertNotIn("Quantity", text)                     # paper mode does not ask for broker orders
         self.assertTrue(text.rstrip().endswith("https://example.pages.dev"))
 
@@ -127,6 +128,45 @@ class TestReport(unittest.TestCase):
         text = build_report(snapshot(mode="live"))
         self.assertIn("Quantity 55, stop-loss ₹156.75", text)
         self.assertNotIn("Quantity 21", text)                  # the S3 test never places broker orders
+
+    def test_summary_comes_first_and_names_the_closest_exit(self):
+        text = build_report(snapshot())
+        self.assertLess(text.index("Summary"), text.index("What you hold"))
+        self.assertIn("Holding 3 stocks: 3 up, 0 down.", text)
+        self.assertIn("Closest to its exit price: GYF (3.3% away).", text)
+        self.assertIn("Tomorrow: 2 buy orders within reach: MKJ (needs +7.0%), KAR.", text)
+        self.assertLess(len(text), 4096)                       # one Telegram message
+
+    def test_a_sale_waiting_for_its_final_price_is_named_not_hidden(self):
+        text = build_report(snapshot())
+        self.assertIn("Sold: PND (Main strategy: IPO listing-high breakout); final price is confirmed at the next open", text)
+        s = snapshot()
+        p = [x for x in s["strategies"] if x["key"] == "p_resting"][0]
+        p["sold_unsettled"] = [dict(symbol="GONE", net_pct=-1.0, exit_reason="Stop-loss hit")]
+        self.assertIn("Sold: GONE about -1.0% after costs, stop-loss hit", build_report(s))
+
+    def test_pending_sales_are_in_the_snapshot_but_not_in_results(self):
+        p = [x for x in snapshot()["strategies"] if x["key"] == "p_resting"][0]
+        self.assertEqual([r["symbol"] for r in p["sold_unsettled"]], ["PND"])
+        self.assertEqual(p["stats"]["closed"], 2)
+
+    def test_daily_message_is_sent_only_when_something_is_wrong(self):
+        self.assertIsNone(build_alert(snapshot()))
+        a = build_alert(snapshot(health=[dict(job="Evening orders", ok=False, detail="orders withheld")], warnings=["Prices are one session old."]), "https://x.dev")
+        self.assertIn("needs attention", a)
+        self.assertIn("• Evening orders: orders withheld", a)
+        self.assertIn("• Prices are one session old.", a)
+        self.assertNotIn("What you hold", a)                   # the alert is short; routine detail lives in the weekly review
+
+    def test_weekly_and_monthly_reviews_list_a_sale_waiting_for_its_final_price(self):
+        from core import period_review as PR
+        s = snapshot()
+        p = [x for x in s["strategies"] if x["key"] == "p_resting"][0]
+        p["sold_unsettled"] = [dict(symbol="GONE", entry_date="2026-12-02", exit_date="2026-12-03", net_pct=-1.0, exit_reason="Stop-loss hit")]
+        text = PR.build_review(s, "weekly", "2026-11-30", "2026-12-04")
+        self.assertIn("GONE", text.split("Sold:")[0])
+        self.assertIn("<b>GONE</b>  -1.0% so far (final price pending)", text)
+        self.assertIn("02 Dec to 03 Dec · stop-loss hit", text)
 
     def test_problems_come_first(self):
         text = build_report(snapshot(health=[dict(job="Evening orders", ok=False, detail="orders withheld")]))
@@ -222,9 +262,9 @@ class TestStrategySwitches(unittest.TestCase):
         self.assertNotIn("p_scanner", by)                              # off and empty: dropped
         self.assertEqual([x["active"] for x in s["strategies"]], sorted([x["active"] for x in s["strategies"]], reverse=True))
         text = build_report(s)
-        self.assertIn("Switched off (no new trades; open ones run to their exit): Shelf Breakout, Sideways-Range Breakout", text)
-        self.assertIn("Shelf Breakout (paper only)</i> · switched off, held to exit", text)
-        self.assertNotIn("<b>Shelf Breakout</b> (paper only)\n", text)  # no results block for a switched-off book
+        self.assertIn("Switched off (no new buys): Shelf breakout, Sideways-range breakout", text)
+        self.assertIn("Shelf breakout (switched off: no new buys, held until its exit)</i>", text)
+        self.assertNotIn("<b>Shelf breakout</b>\n", text)  # no results block for a switched-off book
 
     def test_hourly_signals_have_their_own_book(self):
         self.assertEqual(rs.strategy_of(dict(signal_id="INTRADAY_X_20261201_1015", status="PAPER_ONLY")), "hourly")

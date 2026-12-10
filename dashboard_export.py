@@ -115,9 +115,7 @@ def collect(now=None):
     closes = _latest_closes(daily_candles_col, symbols)
     stop_dates = [rs.ist_date(d.get("updated_at")) for d in open_docs if d.get("updated_at")]
     health = rs.health_rows(morning=morning, p_evening=p_evening, s3_run=s3_run, stop_update_date=max(stop_dates) if stop_dates else None)
-    pending = sum(len(g["pending"]) for g in groups.values())
-    if pending:
-        warnings.append(f"{pending} position(s) waiting for their sale to be settled are left out of the results until settled.")
+    # Sales still waiting for their final price are listed by name in the report and dashboard (strategy["sold_unsettled"]), not as a warning.
 
     return rs.build_snapshot(position_groups=groups, s3_positions=s3_positions, s3_marks=s3_marks, s3_orders_next=s3_orders,
                              p_orders_next=p_orders, last_session=last, closes=closes, health=health, as_of=as_of,
